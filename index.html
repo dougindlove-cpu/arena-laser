@@ -34,6 +34,12 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
 #msg{position:absolute;top:34%;left:0;right:0;text-align:center;font-size:26px;font-weight:800;text-shadow:0 2px 6px #000;pointer-events:none;white-space:pre-line}
 #flash{position:absolute;inset:0;background:red;opacity:0;pointer-events:none;transition:opacity .25s}
 #quit{position:absolute;right:10px;top:calc(58px + env(safe-area-inset-top));width:auto;padding:6px 12px;background:#0008;font-size:12px}
+#rotate{display:none;position:absolute;inset:0;z-index:5;background:#0b0f1a;align-items:center;justify-content:center;flex-direction:column;gap:12px;font-size:22px;font-weight:800;text-align:center;padding:20px}
+#rotate div{font-size:70px}
+@media (orientation:portrait){#rotate{display:flex}}
+.act{bottom:calc(20px + env(safe-area-inset-bottom))}
+#fire{right:calc(24px + env(safe-area-inset-right));bottom:calc(60px + env(safe-area-inset-bottom))}
+#reload{left:calc(24px + env(safe-area-inset-left))}
 </style>
 </head>
 <body>
@@ -69,6 +75,7 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
   <div id="top"><div><span id="me"></span><div id="hpbar"><div id="hp"></div></div></div><div id="score" style="text-align:right"></div></div>
   <div id="feed"></div>
   <div id="msg"></div>
+  <div id="rotate"><div>&#8635;</div>Deite o celular para jogar</div>
   <button id="quit">Sair</button>
     <button class="act" id="reload">RECAR&shy;REGAR</button>
   <button class="act" id="fire">FOGO</button>
@@ -314,7 +321,9 @@ const sw = {x:0,y:0,vx:0,vy:0, yaw:null, pitch:0, roll:0, last:0, step:0, phase:
 function motion(e){
   const a=e.acceleration; if(!a || a.x==null) return;
   sw.step = Math.max(sw.step, Math.min(1, Math.hypot(a.x,a.y,a.z)/4));
-  sw.vx -= a.x*.0012; sw.vy -= a.y*.0012;
+  const ang=(screen.orientation?screen.orientation.angle:window.orientation)||0;
+  const [ax,ay] = ang===90 ? [-a.y,a.x] : (ang===270||ang===-90) ? [a.y,-a.x] : [a.x,a.y];
+  sw.vx -= ax*.0012; sw.vy -= ay*.0012;
 }
 function sway(now){
   const dt=Math.min(.05,(now-sw.last)/1000||.016); sw.last=now;
@@ -344,7 +353,7 @@ function initGun(){
   gr.addColorStop(0,"#fff"); gr.addColorStop(.3,"#ffd24a"); gr.addColorStop(1,"rgba(255,90,0,0)");
   g.fillStyle=gr; g.fillRect(0,0,64,64);
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c), transparent:true, depthWrite:false, blending:THREE.AdditiveBlending}));
-  flash.position.set(0,.09,-.45); flash.scale.set(.28,.28,1); body.add(flash);
+  flash.position.set(0,.09,-.45); flash.scale.set(.2,.2,1); body.add(flash);
   scene.add(body);
   r.outputEncoding = THREE.sRGBEncoding; tex.encoding = THREE.sRGBEncoding;
   // ambiente para o metal refletir
@@ -364,9 +373,16 @@ function loadPistol(){
     holder.scale.setScalar(.5/Math.max(s.x,s.z));
     holder.updateMatrixWorld(true);
     box = new THREE.Box3().setFromObject(holder); holder.position.sub(box.getCenter(new THREE.Vector3()));
-    group.add(holder); group.updateMatrixWorld(true);
-    box = new THREE.Box3().setFromObject(group);
-    flash.material = gun.flash.material; flash.position.set(0, box.max.y*.7, box.min.z-.04); group.add(flash);
+    const level = new THREE.Group(); level.add(holder); group.add(level); group.updateMatrixWorld(true);
+    const sl = model.getObjectByName("slide_low");
+    if(sl){
+      const pts=[]; sl.traverse(m=>{ if(!m.isMesh) return; const a=m.geometry.attributes.position; for(let i=0;i<a.count;i++) pts.push(new THREE.Vector3().fromBufferAttribute(a,i).applyMatrix4(m.matrixWorld)); });
+      const my=pts.reduce((s,p)=>s+p.y,0)/pts.length, mz=pts.reduce((s,p)=>s+p.z,0)/pts.length;
+      let yy=0, zz=0, yz=0; pts.forEach(p=>{ const y=p.y-my, z=p.z-mz; yy+=y*y; zz+=z*z; yz+=y*z; });
+      level.rotation.x = .5*Math.atan2(2*yz, zz-yy); group.updateMatrixWorld(true);
+    }
+    box = new THREE.Box3().setFromObject(sl||group);
+    flash.material = gun.flash.material; flash.position.set(0, (box.min.y+box.max.y)/2, box.min.z-.03); group.add(flash);
     // ferrolho e carregador se movem separados
     const part = (name, dir, dist)=>{
       const o = model.getObjectByName(name); if(!o) return null;
@@ -383,14 +399,14 @@ function drawGun(now){
   if(!W) return;
   if(el.width!==Math.floor(W*r.getPixelRatio()) || el.height!==Math.floor(H*r.getPixelRatio())){ r.setSize(W,H,false); cam.aspect=W/H; cam.updateProjectionMatrix(); }
   kick *= .86; sway(now);
-  const tall = W<H, amp=.003+sw.step*.028;
+  const amp=.003+sw.step*.028;
   const bx = Math.sin(sw.phase)*amp, by = Math.abs(Math.cos(sw.phase))*amp;
   let dip = 0, roll = 0;
   const rt = reloading[weapon] ? Math.min(1,(now-reloadStart)/WEAPONS[weapon].reload) : 0;
   if(reloading[weapon]){ const t=rt, s=Math.sin(Math.PI*t); dip=s*.14; roll=s*1.1; }
   const draw0 = Math.max(0,1-(now-drawStart)/350);   // saque da arma
-  body.position.set((tall?.07:.34)+sw.x+bx, (tall?-.31:-.24)+sw.y+by-dip-draw0*.5, -1.15+kick*.14);
-  body.rotation.set(.04+kick*.6-sw.y*1.6-draw0, (tall?.17:.3)+sw.x*2.2, roll+sw.x*1.8);
+  body.position.set(.23+sw.x+bx, -.215+sw.y+by-dip-draw0*.5, -.74+kick*.09);
+  body.rotation.set(.07+kick*.4-sw.y*1.2-draw0, .17+sw.x*1.6, roll+sw.x*1.4);
   const alive = S && S.players[myId] && S.players[myId].hp>0, pg = gun.pistol;
   body.visible = weapon===1 && alive;
   if(pg){
@@ -437,6 +453,9 @@ function loadShotFile(){
 
 /* ---------- câmera, sensores e detecção ---------- */
 function unlock(){ // precisa acontecer dentro de um toque (exigência do iPhone)
+  // tela cheia e travada deitada (no iPhone o jogador precisa girar o aparelho)
+  const el=document.documentElement, lock=()=>screen.orientation&&screen.orientation.lock&&screen.orientation.lock("landscape").catch(()=>{});
+  if(!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().then(lock).catch(()=>{});
   audio = audio || new (window.AudioContext||window.webkitAudioContext)(); audio.resume(); loadShotFile();
   const listen = ()=>window.addEventListener("deviceorientation", orient);
   const M = window.DeviceMotionEvent, hear = ()=>window.addEventListener("devicemotion", motion);
@@ -569,7 +588,7 @@ function findTargets(w){
 
 function shoot(){
   const p=S&&S.players[myId], i=weapon, w=WEAPONS[i], now=performance.now();
-  if(!playing||!p||p.hp<=0||S.phase!=="play"||reloading[i]||now<busy[i]) return;
+  if(innerHeight>innerWidth||!playing||!p||p.hp<=0||S.phase!=="play"||reloading[i]||now<busy[i]) return;
   if(ammo[i]<=0) return reload();
   busy[i]=now+w.rate; ammo[i]--; drawWeapons();
   if(i<2){ shotSound(); kick=1; } else beep(w.area?200:[600,800,300,1200][i]||500, w.area?.3:.12);
