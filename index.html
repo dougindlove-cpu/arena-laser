@@ -32,6 +32,11 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
 #fire{right:14px;width:104px!important;height:104px;background:#e0313acc!important;font-size:18px}
 #reload{left:14px}
 #msg{position:absolute;top:34%;left:0;right:0;text-align:center;font-size:26px;font-weight:800;text-shadow:0 2px 6px #000;pointer-events:none;white-space:pre-line}
+#hitfx{position:absolute;top:57%;left:0;right:0;text-align:center;font-weight:800;font-size:17px;text-shadow:0 1px 4px #000;pointer-events:none;opacity:0}
+#hitfx.on{animation:hitfx .8s ease-out}
+#hitfx.head{color:#ffd400;font-size:21px}
+#hitfx.hurt{color:#ff6b6b}
+@keyframes hitfx{0%{opacity:0;transform:translateY(8px)}15%,70%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-10px)}}
 #flash{position:absolute;inset:0;background:red;opacity:0;pointer-events:none;transition:opacity .25s}
 #quit{position:absolute;right:10px;top:calc(58px + env(safe-area-inset-top));width:auto;padding:6px 12px;background:#0008;font-size:12px}
 #rotate{display:none;position:absolute;inset:0;z-index:5;background:#0b0f1a;align-items:center;justify-content:center;flex-direction:column;gap:12px;font-size:22px;font-weight:800;text-align:center;padding:20px}
@@ -81,15 +86,16 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
   <canvas id="hud"></canvas>
   <canvas id="gun" style="pointer-events:none"></canvas>
   <div id="flash"></div>
-  <div id="top"><div><span id="me"></span><div id="hpbar"><div id="hp"></div></div></div><div id="score" style="text-align:right"></div></div>
+  <div id="top"><div><span id="me"></span><div id="hpbar"><div id="hp"></div></div><b id="hpn"></b></div><div id="score" style="text-align:right"></div></div>
   <div id="feed"></div>
   <div id="msg"></div>
+  <div id="hitfx"></div>
   <div id="rotate"><div>&#8635;</div>Deite o celular para jogar</div>
   <button id="quit">Sair</button>
   <button id="gear">Ajustes</button>
   <div id="cfg"><label>Movimento da arma<input type="range" id="cMove" min="0" max="150"></label><label>Sensibilidade do giroscópio<input type="range" id="cSens" min="30" max="200"></label></div>
     <button class="act" id="reload">RECAR&shy;REGAR</button>
-  <button class="act" id="fire">FOGO</button>
+  <button class="act" id="fire">ATIRAR</button>
   <div id="ammo"></div>
 </div>
 
@@ -113,6 +119,22 @@ const WEAPONS = [
   {n:"Foguete",   dmg:90, mag:1,  rate:1000, reload:7000, radius:90,  zoom:1, area:true, delay:500}
 ];
 const COLORS = [["VERMELHA","#ff3040"],["AZUL","#2a7bff"],["VERDE","#22cc55"],["AMARELA","#ffd400"],["ROSA","#ff3fc0"]];
+/* ===== DANO POR REGIÃO (balanceamento) =====
+   dano final = REGION_DMG x WEAPON_MULT (mesma ordem das armas) */
+const REGION_DMG = {head:50, torso:25, arm:10, leg:15};
+const REGION_NAME = {head:"cabeça", torso:"tronco", arm:"braço", leg:"perna"};
+const WEAPON_MULT = [1, 1, .5, 1.8, 3, 2, 3.6];
+function zone(u,v){ // u,v = posição da mira dentro do corpo (0 a 1)
+  if(u<0||u>1||v<0||v>1) return null;
+  if(v<.18) return Math.abs(u-.5)<.22 ? "head" : null;
+  if(v>=.55) return "leg";
+  return Math.abs(u-.5)>.28 ? "arm" : "torso";
+}
+let tags = [], fxTimer;
+function hitFx(text, cls){
+  const el=$("hitfx"); el.textContent=text; el.className=""; void el.offsetWidth; el.className="on "+cls;
+  clearTimeout(fxTimer); fxTimer=setTimeout(()=>el.className="",800);
+}
 const KITS = 2, HEAL = 50, FFA_GOAL = 10, TEAM_GOAL = 20, MATCH_S = 300;
 
 let peer, conns = {}, hostConn, isHost = false, myId = "host", S = null;
@@ -191,21 +213,28 @@ function handle(id, m){
     const q = S.players[m.target];
     if(!q || m.target===id || q.hp<=0 || q.shield>0 || S.mode==="surv") return;
     if(S.mode==="teams" && q.team===p.team) return;
-    damage(m.target, Math.min(w.dmg, +m.dmg||0), p, w.n);
+    if(!REGION_DMG.hasOwnProperty(m.reg)) return;
+    damage(m.target, hitDamage(m), p, w.n, id, m.reg);
     checkEnd(); sync();
   } else if(m.t==="bot" && w){
     const b = S.bots.find(b=>b.id===m.target);
     if(!b) return;
-    b.hp -= Math.min(w.dmg, +m.dmg||0);
+    if(!REGION_DMG.hasOwnProperty(m.reg)) return;
+    const d = hitDamage(m); b.hp -= d;
+    emit({from:id, reg:m.reg, dmg:d, kill:b.hp<=0});
     if(b.hp<=0){ S.bots.splice(S.bots.indexOf(b),1); p.k++; emit({text:p.name+" destruiu um bot"}); }
     sync();
   }
 }
 
-function damage(id, dmg, by, how){
+function hitDamage(m){
+  return Math.round(REGION_DMG[m.reg] * WEAPON_MULT[m.w] * (m.far && WEAPONS[m.w].close ? 1/3 : 1));
+}
+
+function damage(id, dmg, by, how, from, reg){
   const q = S.players[id];
   q.hp = Math.max(0, q.hp-dmg);
-  emit({to:id});
+  emit({to:id, from, reg, dmg, kill:q.hp===0});
   if(q.hp===0){
     q.d++; q.down = 5;
     if(by) by.k++;
@@ -293,6 +322,8 @@ function renderHud(){
   $("me").textContent = p.name+" · "+COLORS[p.color][0]+(S.mode==="teams"?" · Time "+"AB"[p.team]:"");
   $("me").style.color = COLORS[p.color][1];
   $("hp").style.width = p.hp+"%";
+  $("hp").style.background = p.hp>50 ? "#3ee06b" : p.hp>25 ? "#ffd400" : "#ff3040";
+  $("hpn").textContent = p.hp+" de vida";
   // o kit de cura é usado sozinho quando a vida fica baixa
   if(S.phase==="play" && p.hp>0 && p.hp<=40 && p.kits>0 && performance.now()>healAt){ healAt=performance.now()+1500; send({t:"heal"}); event({text:"Kit de cura usado"}); }
   const clock = Math.floor(S.time/60)+":"+String(Math.floor(S.time%60)).padStart(2,"0");
@@ -308,6 +339,10 @@ function renderHud(){
 }
 
 function event(e){
+  if(e.from===myId){
+    markUntil=performance.now()+200; beep(e.reg==="head"?2200:1600,.08,"sine");
+    hitFx(e.kill ? "ELIMINADO" : (e.reg==="head"?"HEADSHOT +":"HIT +")+e.dmg+(e.reg==="head"?"":" · "+REGION_NAME[e.reg]), e.reg==="head"?"head":"");
+  } else if(e.to===myId && e.dmg) hitFx("-"+e.dmg+" de vida"+(e.reg?" · "+REGION_NAME[e.reg]:""), "hurt");
   if(e.to===myId){ $("flash").style.opacity=.55; setTimeout(()=>$("flash").style.opacity=0,180); navigator.vibrate && navigator.vibrate(150); beep(90,.2,"sawtooth"); }
   if(e.text){ const d=document.createElement("div"); d.textContent=e.text; $("feed").append(d); setTimeout(()=>d.remove(),3500); }
 }
@@ -562,6 +597,10 @@ async function detect(){
   if(v.videoWidth){
     try{ people = (await model.detect(v,6,.4)).filter(o=>o.class==="person").map(o=>o.bbox); }catch(e){ people=[]; }
   }
+  tags = S && S.mode!=="surv" ? people.map(box=>{
+    const [x,y,bw,bh]=box, c=colorAt(x+bw*.3, y+bh*.22, bw*.4, bh*.3);
+    return {box, id:Object.keys(S.players).find(id=>id!==myId && S.players[id].color===c)};
+  }).filter(t=>t.id) : [];
   setTimeout(detect, 120);
 }
 
@@ -612,7 +651,10 @@ function findTargets(w){
     for(const b of S.bots){
       const s=botScreen(b,V); if(s.off) continue;
       const d=Math.hypot(Math.max(0,Math.abs(s.x-V.W/2)-s.size*.35), Math.max(0,Math.abs(s.y-V.H/2)-s.size*.5));
-      if(d<=w.radius) out.push({id:b.id, d:Math.hypot(s.x-V.W/2,s.y-V.H/2), dist:b.dist, bot:true});
+      if(d<=w.radius) {
+        const reg = w.area||w.close ? "torso" : zone((V.W/2-(s.x-s.size*.3))/(s.size*.6), (V.H/2-(s.y-s.size*.5))/s.size);
+        if(reg) out.push({id:b.id, d:Math.hypot(s.x-V.W/2,s.y-V.H/2), dist:b.dist, bot:true, reg});
+      }
     }
   } else {
     if(!$("video").videoWidth) return out;
@@ -623,11 +665,15 @@ function findTargets(w){
         const d=Math.hypot(Math.max(0,x-cx,cx-x-bw), Math.max(0,y-cy,cy-y-bh));
         if(d>r) continue;
         const id=byColor(colorAt(x+bw*.3, y+bh*.22, bw*.4, bh*.3));
-        if(id) out.push({id, d:Math.hypot(x+bw/2-cx,y+bh/2-cy), dist: bh>V.vh*.6?2:8});
+        // corpo cortado na borda de baixo: estima a altura inteira
+        const full = y+bh>V.vh*.97 ? Math.max(bh, bw*2.4) : bh;
+        const inside = cx>=x && cx<=x+bw && cy>=y && cy<=y+bh;
+        const reg = w.area||w.close ? "torso" : inside ? zone((cx-x)/bw, (cy-y)/full) : "arm"; // de raspão
+        if(id && reg) out.push({id, reg, d:Math.hypot(x+bw/2-cx,y+bh/2-cy), dist: bh>V.vh*.6?2:8});
       }
     } else {
       const s=Math.max(20,r*2), id=byColor(colorAt(cx-s/2,cy-s/2,s,s));
-      if(id) out.push({id, d:0, dist:5});
+      if(id) out.push({id, d:0, dist:5, reg:"torso"});
     }
   }
   out.sort((a,b)=>a.d-b.d);
@@ -643,8 +689,7 @@ function shoot(){
   flashUntil = now+80;
   const hit = ()=>{
     const t=findTargets(w);
-    t.forEach(o=>send({t:o.bot?"bot":"hit", target:o.id, w:i, dmg: w.close&&o.dist>4 ? Math.round(w.dmg/3) : w.dmg}));
-    if(t.length){ markUntil=performance.now()+200; beep(1600,.08,"sine"); }
+    t.forEach(o=>send({t:o.bot?"bot":"hit", target:o.id, w:i, reg:o.reg, far:o.dist>4}));
   };
   w.delay ? setTimeout(hit,w.delay) : hit();
   if(ammo[i]===0) reload();
@@ -680,13 +725,24 @@ function draw(){
       const s=botScreen(b,V);
       if(s.off){ s.rel<0?left++:right++; return; }
       const k=s.size;
-      g.fillStyle="#7a1fd0"; g.beginPath(); g.ellipse(s.x,s.y,k*.35,k*.5,0,0,7); g.fill();
-      g.fillStyle="#ff2b2b"; g.beginPath(); g.arc(s.x,s.y-k*.14,k*.11,0,7); g.fill();
+      const top=s.y-k*.5;
+      g.fillStyle="#ff2b2b"; g.beginPath(); g.arc(s.x,top+k*.09,k*.09,0,7); g.fill();
+      g.fillStyle="#7a1fd0"; g.fillRect(s.x-k*.16,top+k*.19,k*.32,k*.36);
+      g.fillStyle="#a35ae8"; g.fillRect(s.x-k*.29,top+k*.2,k*.11,k*.34); g.fillRect(s.x+k*.18,top+k*.2,k*.11,k*.34);
+      g.fillStyle="#511390"; g.fillRect(s.x-k*.16,top+k*.57,k*.13,k*.43); g.fillRect(s.x+k*.03,top+k*.57,k*.13,k*.43);
       g.fillStyle="#3ee06b"; g.fillRect(s.x-k*.3,s.y-k*.62,k*.6*b.hp/max,5);
     });
     g.fillStyle="#ffdd33"; g.font="bold 22px system-ui";
     if(left) g.fillText("◀ "+left, 10, cy);
     if(right) g.fillText(right+" ▶", V.W-60, cy);
+  }
+  if(S && S.mode!=="surv") for(const t of tags){
+    const q=S.players[t.id], me=S.players[myId];
+    if(!q || q.hp<=0 || (S.mode==="teams" && me && q.team===me.team)) continue;
+    const [x,y,bw]=t.box, x0=cx+(x+bw/2-V.vw/2)*V.scale, y0=Math.max(70,cy+(y-V.vh/2)*V.scale-8);
+    g.fillStyle="#000a"; g.fillRect(x0-41,y0-1,82,8);
+    g.fillStyle="#ff3040"; g.fillRect(x0-40,y0,80*q.hp/100,6);
+    g.fillStyle="#fff"; g.font="bold 12px system-ui"; g.textAlign="center"; g.fillText(q.name+" "+q.hp,x0,y0-5); g.textAlign="start";
   }
   if(now<markUntil){
     g.strokeStyle="#fff"; g.lineWidth=3; g.beginPath();
