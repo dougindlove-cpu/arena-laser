@@ -74,6 +74,7 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
   <div class="code" id="code"></div>
   <div id="list" class="box"></div>
   <select id="mode">
+    <option value="treino">Treino sozinho (mirar em pessoas)</option>
     <option value="ffa">Mata-mata (cada um por si)</option>
     <option value="teams">Times</option>
     <option value="surv">Sobrevivência em equipe contra bots</option>
@@ -248,6 +249,8 @@ function damage(id, dmg, by, how, from, reg){
 
 function startMatch(){
   S.mode = $("mode").value; S.phase = "play"; S.time = MATCH_S; S.wave = 0; S.bots = []; S.result = ""; S.match++;
+  delete S.players.alvo;
+  if(S.mode==="treino") S.players.alvo = {name:"Alvo", color:4, team:1, k:0, d:0};
   Object.values(S.players).forEach(p=>Object.assign(p,{hp:100,k:0,d:0,down:0,shield:3,kits:KITS}));
   sync();
 }
@@ -283,7 +286,7 @@ function tick(){
 }
 
 function checkEnd(){
-  if(S.phase!=="play") return;
+  if(S.phase!=="play" || S.mode==="treino") return;
   const ps = Object.values(S.players);
   const end = t => { S.phase="end"; S.result=t; };
   if(S.mode==="surv"){ if(ps.every(p=>p.hp<=0)) end("Fim de jogo!\nVocês chegaram à onda "+S.wave); }
@@ -332,6 +335,7 @@ function renderHud(){
   if(S.phase==="play" && p.hp>0 && p.hp<=40 && p.kits>0 && performance.now()>healAt){ healAt=performance.now()+1500; send({t:"heal"}); event({text:"Kit de cura usado"}); }
   const clock = Math.floor(S.time/60)+":"+String(Math.floor(S.time%60)).padStart(2,"0");
   $("score").textContent = S.mode==="surv" ? "Onda "+S.wave+" · Bots "+S.bots.length+" · Abates "+p.k
+    : S.mode==="treino" ? "Treino · Eliminações "+p.k
     : S.mode==="teams" ? clock+" · A "+teamScore()[0]+" x "+teamScore()[1]+" B" : clock+" · Abates "+p.k+"/"+FFA_GOAL;
   let msg = "";
   if(S.phase==="end"){
@@ -656,6 +660,7 @@ function botScreen(b, V){
 
 function foes(){
   const me=S.players[myId];
+  if(S.mode==="treino") return S.players.alvo.hp>0 ? ["alvo"] : [];
   return Object.keys(S.players).filter(id=>id!==myId && S.players[id].hp>0 && !(S.mode==="teams" && me && S.players[id].team===me.team));
 }
 const byColor = c => foes().find(id=>S.players[id].color===c);
@@ -778,7 +783,7 @@ $("join").onclick = ()=>{ unlock(); joinRoom(); };
 $("start").onclick = ()=>{ unlock(); startMatch(); };
 $("lobby").addEventListener("click", unlock);
 $("quit").onpointerup = ()=>{
-  if(isHost){ S.phase="lobby"; stopGame(); sync(); }
+  if(isHost){ S.phase="lobby"; delete S.players.alvo; stopGame(); sync(); }
   else location.reload();
 };
 let auto;
