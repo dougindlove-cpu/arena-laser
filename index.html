@@ -33,7 +33,7 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
 #reload{left:14px}
 #msg{position:absolute;top:34%;left:0;right:0;text-align:center;font-size:26px;font-weight:800;text-shadow:0 2px 6px #000;pointer-events:none;white-space:pre-line}
 #hitfx{position:absolute;top:57%;left:0;right:0;text-align:center;font-weight:800;font-size:17px;text-shadow:0 1px 4px #000;pointer-events:none;opacity:0}
-#hitfx.on{animation:hitfx .8s ease-out}
+#hitfx.on{animation:hitfx .5s ease-out}
 #hitfx.head{color:#ffd400;font-size:21px}
 #hitfx.hurt{color:#ff6b6b}
 @keyframes hitfx{0%{opacity:0;transform:translateY(8px)}15%,70%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-10px)}}
@@ -133,10 +133,10 @@ function zone(u,v){ // u,v = posição da mira dentro do corpo (0 a 1)
   if(v>=.55) return "leg";
   return Math.abs(u-.5)>.28 ? "arm" : "torso";
 }
-let tags = [], fxTimer;
+let tags = [], fxTimer, glide = {};
 function hitFx(text, cls){
   const el=$("hitfx"); el.textContent=text; el.className=""; void el.offsetWidth; el.className="on "+cls;
-  clearTimeout(fxTimer); fxTimer=setTimeout(()=>el.className="",800);
+  clearTimeout(fxTimer); fxTimer=setTimeout(()=>el.className="",500);
 }
 const KITS = 2, HEAL = 50, FFA_GOAL = 10, TEAM_GOAL = 20, MATCH_S = 300;
 
@@ -394,7 +394,7 @@ function motion(e){
 }
 const clamp = (v,m)=>Math.max(-m,Math.min(m,v));
 function procedural(now){
-  const dt=Math.min(.033,(now-sw.last)/1000||.016); sw.last=now;
+  const dt=Math.min(.05,(now-sw.last)/1000||.016); sw.last=now;
   if(sw.yaw===null){ sw.yaw=yaw+dragYaw; sw.pitch=pitch; sw.tilt=tilt; }
   const y=yaw+dragYaw, dy=((y-sw.yaw+540)%360)-180, dp=pitch-sw.pitch, dr=((tilt-sw.tilt+540)%360)-180;
   sw.yaw=y; sw.pitch=pitch; sw.tilt=tilt;
@@ -425,7 +425,7 @@ function procedural(now){
 function initGun(){
   if(gun || !window.THREE) return;
   const r = new THREE.WebGLRenderer({canvas:$("gun"), alpha:true, antialias:true});
-  r.setPixelRatio(Math.min(2, devicePixelRatio||1));
+  r.setPixelRatio(Math.min(1.5, devicePixelRatio||1));
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(50,1,.01,10);
   scene.add(new THREE.AmbientLight(0xffffff,.65));
   const sun = new THREE.DirectionalLight(0xffffff,.45); sun.position.set(-1,2,1); scene.add(sun);
@@ -448,7 +448,7 @@ function initGun(){
   const env = new THREE.Scene(); env.background = new THREE.Color(0x556070);
   [[0xffffff,0,6,0],[0xaabbdd,-6,1,2],[0x886644,4,-3,-4]].forEach(([col,x,y,z])=>{ const m=new THREE.Mesh(new THREE.SphereGeometry(2.2), new THREE.MeshBasicMaterial({color:col})); m.position.set(x,y,z); env.add(m); });
   scene.environment = new THREE.PMREMGenerator(r).fromScene(env,.04).texture;
-  gun = {r,scene,cam,body,flash,arms:null,px:Math.min(2,devicePixelRatio||1),frame:16,last:0};
+  gun = {r,scene,cam,body,flash,arms:null,px:Math.min(1.5,devicePixelRatio||1),frame:16,last:0};
   loadArms();
 }
 const bytes = s => Uint8Array.from(atob(s), c=>c.charCodeAt(0)).buffer;
@@ -600,21 +600,33 @@ async function loadModel(){
   }catch(e){ event({text:"Detector falhou: mirando só pela cor."}); }
   modelLoading = false;
 }
+const farCv = document.createElement("canvas");
+let far = true, seenAt = 0;
 async function detect(){
   if(!playing) return;
   const v=$("video");
   if(v.videoWidth){
-    try{ people = (await model.detect(v,6,.4)).filter(o=>o.class==="person").map(o=>o.bbox); }catch(e){ people=[]; }
+    try{
+      const vw=v.videoWidth, vh=v.videoHeight;
+      const sw_=far?Math.round(vw*.5):vw, sh=far?Math.round(vh*.65):vh, ox=(vw-sw_)/2, oy=(vh-sh)/2;
+      let src=v;
+      if(far){ farCv.width=sw_; farCv.height=sh; farCv.getContext("2d").drawImage(v,ox,oy,sw_,sh,0,0,sw_,sh); src=farCv; }
+      let found=(await model.detect(src,6,.35)).filter(o=>o.class==="person").map(o=>o.bbox);
+      // no recorte, pessoa cortada (perto demais) não vale: usa a imagem toda
+      if(far) found=found.filter(([x,y,w,h])=>x>3 && y>3 && x+w<sw_-3 && y+h<sh-3);
+      if(found.length){ people=found.map(([x,y,w,h])=>[x+ox,y+oy,w,h]); seenAt=performance.now(); }
+      else { far=!far; if(performance.now()-seenAt>300) people=[]; }
+    }catch(e){ people=[]; }
   }
   tags = S && S.mode!=="surv" ? people.map(box=>{
-    const [x,y,bw,bh]=box, c=colorAt(x+bw*.3, y+bh*.22, bw*.4, bh*.3);
-    return {box, id:who(c)};
+    const [x,y,bw,bh]=box;
+    return {box, id:who(()=>colorAt(x+bw*.3, y+bh*.22, bw*.4, bh*.3))};
   }).filter(t=>t.id) : [];
   if(S && S.mode!=="surv"){
     const a=findTargets(WEAPONS[weapon])[0];
     $("aim").textContent = a ? "Na mira: "+S.players[a.id].name+" · "+REGION_NAME[a.reg] : people.length ? "Pessoa vista, mire no corpo" : "Nenhuma pessoa detectada";
   } else $("aim").textContent="";
-  setTimeout(detect, 120);
+  setTimeout(detect, 30);
 }
 
 function hsv(r,g,b){
@@ -664,7 +676,7 @@ function foes(){
   return Object.keys(S.players).filter(id=>id!==myId && S.players[id].hp>0 && !(S.mode==="teams" && me && S.players[id].team===me.team));
 }
 const byColor = c => foes().find(id=>S.players[id].color===c);
-const who = c => foes().length===1 ? foes()[0] : byColor(c); // vale para uma PESSOA detectada
+const who = color => foes().length===1 ? foes()[0] : byColor(color()); // vale para uma PESSOA detectada
 
 function findTargets(w){
   const V=view(), out=[];
@@ -685,7 +697,7 @@ function findTargets(w){
       for(const [x,y,bw,bh] of people){
         const d=Math.hypot(Math.max(0,x-cx,cx-x-bw), Math.max(0,y-cy,cy-y-bh));
         if(d>r) continue;
-        const id=who(colorAt(x+bw*.3, y+bh*.22, bw*.4, bh*.3));
+        const id=who(()=>colorAt(x+bw*.3, y+bh*.22, bw*.4, bh*.3));
         // corpo cortado na borda de baixo: estima a altura inteira
         const full = y+bh>V.vh*.97 ? Math.max(bh, bw*2.4) : bh;
         const inside = cx>=x && cx<=x+bw && cy>=y && cy<=y+bh;
@@ -707,7 +719,7 @@ function shoot(){
   if(innerHeight>innerWidth||(i===0&&performance.now()-drawStart<700)||!playing||!p||p.hp<=0||S.phase!=="play"||reloading[i]||now<busy[i]) return;
   if(ammo[i]<=0) return reload();
   busy[i]=now+w.rate; ammo[i]--; drawWeapons();
-  if(i<2){ shotSound(); kick=1; sw.rec.v += i===0?17:22; if(i===0) play("fire",380); } else beep(w.area?200:[600,800,300,1200][i]||500, w.area?.3:.12);
+  if(i<2){ shotSound(); kick=1; sw.rec.v += i===0?17:22; if(i===0) play("fire",280); } else beep(w.area?200:[600,800,300,1200][i]||500, w.area?.3:.12);
   flashUntil = now+80;
   const hit = ()=>{
     const t=findTargets(w);
@@ -737,7 +749,7 @@ function select(i){
 let flashUntil=0, markUntil=0;
 function draw(){
   if(!playing) return;
-  const c=$("hud"), g=c.getContext("2d"), V=view(), dpr=window.devicePixelRatio||1;
+  const c=$("hud"), g=c.getContext("2d"), V=view(), dpr=Math.min(2,window.devicePixelRatio||1);
   if(c.width!==Math.round(V.W*dpr)||c.height!==Math.round(V.H*dpr)){ c.width=Math.round(V.W*dpr); c.height=Math.round(V.H*dpr); }
   g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,V.W,V.H);
   const cx=V.W/2, cy=V.H/2, now=performance.now();
@@ -761,7 +773,10 @@ function draw(){
   if(S && S.mode!=="surv") for(const t of tags){
     const q=S.players[t.id], me=S.players[myId];
     if(!q || q.hp<=0 || (S.mode==="teams" && me && q.team===me.team)) continue;
-    const [x,y,bw]=t.box, x0=cx+(x+bw/2-V.vw/2)*V.scale, y0=Math.max(70,cy+(y-V.vh/2)*V.scale-8);
+    const [x,y,bw]=t.box, tx=cx+(x+bw/2-V.vw/2)*V.scale, ty=Math.max(70,cy+(y-V.vh/2)*V.scale-8);
+    const m=glide[t.id] || (glide[t.id]={x:tx,y:ty});
+    m.x+=(tx-m.x)*.35; m.y+=(ty-m.y)*.35;
+    const x0=m.x, y0=m.y;
     g.fillStyle="#000a"; g.fillRect(x0-41,y0-1,82,8);
     g.fillStyle="#ff3040"; g.fillRect(x0-40,y0,80*q.hp/100,6);
     g.fillStyle="#fff"; g.font="bold 12px system-ui"; g.textAlign="center"; g.fillText(q.name+" "+q.hp,x0,y0-5); g.textAlign="start";
