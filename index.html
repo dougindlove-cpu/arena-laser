@@ -37,6 +37,7 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
 #hitfx.head{color:#ffd400;font-size:21px}
 #hitfx.hurt{color:#ff6b6b}
 @keyframes hitfx{0%{opacity:0;transform:translateY(8px)}15%,70%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-10px)}}
+#aim{position:absolute;top:64%;left:0;right:0;text-align:center;font-size:12px;text-shadow:0 1px 3px #000;pointer-events:none}
 #flash{position:absolute;inset:0;background:red;opacity:0;pointer-events:none;transition:opacity .25s}
 #quit{position:absolute;right:10px;top:calc(58px + env(safe-area-inset-top));width:auto;padding:6px 12px;background:#0008;font-size:12px}
 #rotate{display:none;position:absolute;inset:0;z-index:5;background:#0b0f1a;align-items:center;justify-content:center;flex-direction:column;gap:12px;font-size:22px;font-weight:800;text-align:center;padding:20px}
@@ -90,6 +91,7 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
   <div id="feed"></div>
   <div id="msg"></div>
   <div id="hitfx"></div>
+  <div id="aim"></div>
   <div id="rotate"><div>&#8635;</div>Deite o celular para jogar</div>
   <button id="quit">Sair</button>
   <button id="gear">Ajustes</button>
@@ -211,7 +213,9 @@ function handle(id, m){
     if(p.kits>0 && p.hp<100){ p.kits--; p.hp = Math.min(100, p.hp+HEAL); sync(); }
   } else if(m.t==="hit" && w){
     const q = S.players[m.target];
-    if(!q || m.target===id || q.hp<=0 || q.shield>0 || S.mode==="surv") return;
+    if(!q || m.target===id || q.hp<=0 || S.mode==="surv") return;
+    if(q.shield>0){ emit({from:id, blocked:true}); return; }
+    if(!m.reg) m.reg="torso";
     if(S.mode==="teams" && q.team===p.team) return;
     if(!REGION_DMG.hasOwnProperty(m.reg)) return;
     damage(m.target, hitDamage(m), p, w.n, id, m.reg);
@@ -339,7 +343,8 @@ function renderHud(){
 }
 
 function event(e){
-  if(e.from===myId){
+  if(e.from===myId && e.blocked) hitFx("PROTEGIDO, espere","");
+  else if(e.from===myId){
     markUntil=performance.now()+200; beep(e.reg==="head"?2200:1600,.08,"sine");
     hitFx(e.kill ? "ELIMINADO" : (e.reg==="head"?"HEADSHOT +":"HIT +")+e.dmg+(e.reg==="head"?"":" · "+REGION_NAME[e.reg]), e.reg==="head"?"head":"");
   } else if(e.to===myId && e.dmg) hitFx("-"+e.dmg+" de vida"+(e.reg?" · "+REGION_NAME[e.reg]:""), "hurt");
@@ -599,8 +604,12 @@ async function detect(){
   }
   tags = S && S.mode!=="surv" ? people.map(box=>{
     const [x,y,bw,bh]=box, c=colorAt(x+bw*.3, y+bh*.22, bw*.4, bh*.3);
-    return {box, id:Object.keys(S.players).find(id=>id!==myId && S.players[id].color===c)};
+    return {box, id:who(c)};
   }).filter(t=>t.id) : [];
+  if(S && S.mode!=="surv"){
+    const a=findTargets(WEAPONS[weapon])[0];
+    $("aim").textContent = a ? "Na mira: "+S.players[a.id].name+" · "+REGION_NAME[a.reg] : people.length ? "Pessoa vista, mire no corpo" : "Nenhuma pessoa detectada";
+  } else $("aim").textContent="";
   setTimeout(detect, 120);
 }
 
@@ -626,7 +635,7 @@ function colorAt(x,y,w,h){ // qual cor de camiseta domina esta região do vídeo
   const d=pg.getImageData(0,0,24,24).data, n=[0,0,0,0,0];
   for(let i=0;i<d.length;i+=4){ const c=classify(d[i],d[i+1],d[i+2]); if(c>=0) n[c]++; }
   const best=n.indexOf(Math.max(...n));
-  return n[best] > 576*.18 ? best : -1;
+  return n[best] > 576*.08 ? best : -1;
 }
 
 /* ---------- tiro ---------- */
@@ -645,6 +654,13 @@ function botScreen(b, V){
   return {rel, x:V.W/2+Math.tan(rel*Math.PI/180)*f, y:V.H/2+(hasGyro?pitch*Math.PI/180*f:0), size};
 }
 
+function foes(){
+  const me=S.players[myId];
+  return Object.keys(S.players).filter(id=>id!==myId && S.players[id].hp>0 && !(S.mode==="teams" && me && S.players[id].team===me.team));
+}
+const byColor = c => foes().find(id=>S.players[id].color===c);
+const who = c => foes().length===1 ? foes()[0] : byColor(c); // vale para uma PESSOA detectada
+
 function findTargets(w){
   const V=view(), out=[];
   if(S.mode==="surv"){
@@ -659,19 +675,20 @@ function findTargets(w){
   } else {
     if(!$("video").videoWidth) return out;
     const cx=V.vw/2, cy=V.vh/2, r=w.radius/V.scale;
-    const byColor = c => Object.keys(S.players).find(id=>id!==myId && S.players[id].color===c);
+    
     if(model){
       for(const [x,y,bw,bh] of people){
         const d=Math.hypot(Math.max(0,x-cx,cx-x-bw), Math.max(0,y-cy,cy-y-bh));
         if(d>r) continue;
-        const id=byColor(colorAt(x+bw*.3, y+bh*.22, bw*.4, bh*.3));
+        const id=who(colorAt(x+bw*.3, y+bh*.22, bw*.4, bh*.3));
         // corpo cortado na borda de baixo: estima a altura inteira
         const full = y+bh>V.vh*.97 ? Math.max(bh, bw*2.4) : bh;
         const inside = cx>=x && cx<=x+bw && cy>=y && cy<=y+bh;
         const reg = w.area||w.close ? "torso" : inside ? zone((cx-x)/bw, (cy-y)/full) : "arm"; // de raspão
         if(id && reg) out.push({id, reg, d:Math.hypot(x+bw/2-cx,y+bh/2-cy), dist: bh>V.vh*.6?2:8});
       }
-    } else {
+    }
+    if(!out.length){
       const s=Math.max(20,r*2), id=byColor(colorAt(cx-s/2,cy-s/2,s,s));
       if(id) out.push({id, d:0, dist:5, reg:"torso"});
     }
