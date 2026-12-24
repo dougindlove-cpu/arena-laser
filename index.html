@@ -493,6 +493,7 @@ function loadMp5(){
     model.traverse(o=>{ if(o.isMesh){ o.frustumCulled=false; o.material.envMapIntensity=.7; } });
     model.position.y=-1.62; holder.add(model); holder.rotation.y=Math.PI;
     holder.position.set(0,0,-.04).sub(PIVOT); pivot.add(holder); pivot.position.copy(PIVOT);
+    pivot.scale.setScalar(1.25); // tamanho da arma e dos braços na tela
     const flash=new THREE.Sprite(gun.flash.material); flash.position.set(0.063,-0.088,-0.572).sub(PIVOT); flash.scale.set(.16,.16,1); pivot.add(flash);
     const mixer=new THREE.AnimationMixer(model), clip=n=>g.animations.find(a=>a.name.includes(n));
     gun.scene.add(pivot); pivot.visible=false;
