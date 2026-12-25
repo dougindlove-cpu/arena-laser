@@ -115,9 +115,9 @@ const $ = id => document.getElementById(id);
    dmg: dano | mag: tiros por carga | rate: ms entre tiros | reload: ms
    radius: folga da mira | zoom | auto: segurar para atirar | area: acerta vários */
 const WEAPONS = [
-  {n:"Pistola Pesada", dmg:35, mag:7, rate:420, reload:1100, radius:25, zoom:1},
-  {n:"Pistola 9mm",  dmg:25, mag:6,  rate:450,  reload:1200, radius:25,  zoom:1},
-  {n:"MP5",     dmg:12, mag:30, rate:120,  reload:1100, radius:20,  zoom:1, auto:true},
+  {n:"Pistola Pesada", dmg:35, mag:7, rate:420, reload:2100, radius:25, zoom:1},
+  {n:"Pistola 9mm",  dmg:25, mag:6,  rate:450,  reload:2500, radius:25,  zoom:1},
+  {n:"MP5",     dmg:12, mag:30, rate:120,  reload:2800, radius:20,  zoom:1, auto:true},
   {n:"Escopeta",  dmg:45, mag:6,  rate:800,  reload:1300, radius:80,  zoom:1, close:true},
   {n:"Sniper",    dmg:80, mag:5,  rate:1500, reload:1500, radius:6,   zoom:2.5},
   {n:"Granada",   dmg:50, mag:2,  rate:2500, reload:6000, radius:170, zoom:1, area:true, delay:1500},
@@ -307,7 +307,7 @@ function apply(s){
   S = s;
   if(s.phase==="lobby"){ if(playing) stopGame(); renderLobby(); show("lobby"); return; }
   if(!playing) startGame();
-  if(matchId!==s.match){ matchId = s.match; ammo = WEAPONS.map(w=>w.mag); busy.fill(0); reloading.fill(false); dragYaw = 0; holes = []; select(2); }
+  if(matchId!==s.match){ matchId = s.match; ammo = WEAPONS.map(w=>w.mag); busy.fill(0); reloading.fill(false); dragYaw = 0; select(2); }
   renderHud();
 }
 
@@ -528,7 +528,7 @@ function animGun(m,slot,now,o,alive){
   if(m.clips.idle){ name="idle"; k=(now%3333)/3333; }
   if(reloading[slot]){ name="reload"; k=(now-reloadStart)/WEAPONS[slot].reload; }
   else if(now-shotAt<Math.min(300,WEAPONS[slot].rate)){ name="shoot"; k=(now-shotAt)/Math.min(300,WEAPONS[slot].rate); }
-  else if(now-drawStart<450){ name="take"; k=(now-drawStart)/450; }
+  else if(now-drawStart<700){ name="take"; k=(now-drawStart)/700; }
   const c=m.clips[name];
   if(m.cur!==c){ m.mixer.stopAllAction(); m.mixer.clipAction(c).play(); m.cur=c; }
   m.mixer.setTime(Math.max(0,Math.min(.999,k))*c.duration);
@@ -592,41 +592,13 @@ function shotSound(){
 }
 const PISTOL_TURN = Math.PI/2; // gira o modelo para o cano apontar para a frente
 const click = when => burst(.035,5000,.35,when,"bandpass");
-let mp5File = null, mp5Gain = null, holes = [];
+let mp5File = null, mp5Gain = null;
 function mp5Sound(){
   if(!audio || !mp5File) return shotSound();
   const t=audio.currentTime;
   if(mp5Gain) mp5Gain.gain.setTargetAtTime(0,t,.03); // abaixa o tiro anterior na rajada
   const src=audio.createBufferSource(), g=audio.createGain(); src.buffer=mp5File; g.gain.value=.7;
   src.connect(g).connect(audio.destination); src.start(); mp5Gain=g;
-}
-/* ---------- marcas de bala: ficam presas na direção em que o tiro pegou ---------- */
-const focal = V => .75*V.vw*V.scale;
-function addHole(w){
-  const V=view(), f=focal(V), cx=V.vw/2, cy=V.vh/2;
-  if(S.mode!=="surv" && people.some(([x,y,bw,bh])=>cx>=x && cx<=x+bw && cy>=y && cy<=y+bh)) return; // pessoa não é parede
-  for(let i=0;i<(w.close?6:1);i++){
-    const spread = w.close?40:w.auto?9:2, dx=(Math.random()-.5)*spread, dy=(Math.random()-.5)*spread;
-    holes.push({yaw:yaw+dragYaw+Math.atan(dx/f)*180/Math.PI, pitch:(hasGyro?pitch:0)-Math.atan(dy/f)*180/Math.PI,
-      born:performance.now(), a:Math.random()*6});
-  }
-  holes = holes.slice(-40);
-}
-function drawHoles(g,V,now){
-  const f=focal(V);
-  holes = holes.filter(h=>now-h.born<10000);
-  for(const h of holes){
-    const rel=((h.yaw-(yaw+dragYaw)+540)%360+360)%360-180, up=h.pitch-(hasGyro?pitch:0);
-    if(Math.abs(rel)>60 || Math.abs(up)>60) continue;
-    const x=V.W/2+Math.tan(rel*Math.PI/180)*f, y=V.H/2-Math.tan(up*Math.PI/180)*f, r=4*V.z;
-    g.globalAlpha=Math.min(1,(10000-(now-h.born))/1500);
-    g.strokeStyle="#0009"; g.lineWidth=1; g.beginPath(); // rachaduras
-    for(let i=0;i<5;i++){ const a=h.a+i*1.26; g.moveTo(x,y); g.lineTo(x+Math.cos(a)*r*(2+i%2),y+Math.sin(a)*r*(2+i%2)); }
-    g.stroke();
-    g.fillStyle="#b9b2a6aa"; g.beginPath(); g.arc(x,y,r*1.5,0,7); g.fill();
-    g.fillStyle="#0b0806"; g.beginPath(); g.arc(x,y,r,0,7); g.fill();
-    g.globalAlpha=1;
-  }
 }
 function loadShotFile(){
   if(audio && !mp5File) audio.decodeAudioData(bytes(MP5_MP3), x=>mp5File=x, ()=>{});
@@ -806,14 +778,13 @@ function findTargets(w){
 
 function shoot(){
   const p=S&&S.players[myId], i=weapon, w=WEAPONS[i], now=performance.now();
-  if(innerHeight>innerWidth||(i===0&&performance.now()-drawStart<400)||!playing||!p||p.hp<=0||S.phase!=="play"||reloading[i]||now<busy[i]) return;
+  if(innerHeight>innerWidth||(i===0&&performance.now()-drawStart<600)||!playing||!p||p.hp<=0||S.phase!=="play"||reloading[i]||now<busy[i]) return;
   if(ammo[i]<=0) return reload();
   busy[i]=now+w.rate; ammo[i]--; drawWeapons();
   if(i<3){ i===2 ? mp5Sound() : shotSound(); kick=i===2?.6:1; sw.rec.v += [17,22,8][i]; if(i===0) play("fire",280); if(i>0) shotAt=now; } else beep(w.area?200:[600,800,300,1200][i]||500, w.area?.3:.12);
   flashUntil = now+80;
   const hit = ()=>{
     const t=findTargets(w);
-    if(!t.length && !w.area) addHole(w);
     t.forEach(o=>send({t:o.bot?"bot":"hit", target:o.id, w:i, reg:o.reg, far:o.dist>4}));
   };
   w.delay ? setTimeout(hit,w.delay) : hit();
@@ -833,7 +804,7 @@ function drawWeapons(){
   $("ammo").textContent = WEAPONS[weapon].n+"  "+(reloading[weapon]?"recarregando…":ammo[weapon]+" / "+WEAPONS[weapon].mag);
 }
 function select(i){
-  weapon=i; drawStart=performance.now(); drawWeapons(); if(i===0) play("draw",450); else anim=null;
+  weapon=i; drawStart=performance.now(); drawWeapons(); if(i===0) play("draw",700); else anim=null;
   $("video").style.transform = "scale("+WEAPONS[i].zoom+")";
 }
 
@@ -861,7 +832,6 @@ function draw(){
     if(left) g.fillText("◀ "+left, 10, cy);
     if(right) g.fillText(right+" ▶", V.W-60, cy);
   }
-  drawHoles(g,V,now);
   if(S && S.mode!=="surv") for(const t of tags){
     const q=S.players[t.id], me=S.players[myId];
     if(!q || q.hp<=0 || (S.mode==="teams" && me && q.team===me.team)) continue;
