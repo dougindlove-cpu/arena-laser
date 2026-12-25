@@ -38,6 +38,26 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
 #hitfx.hurt{color:#ff6b6b}
 @keyframes hitfx{0%{opacity:0;transform:translateY(8px)}15%,70%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-10px)}}
 #aim{position:absolute;top:64%;left:0;right:0;text-align:center;font-size:12px;text-shadow:0 1px 3px #000;pointer-events:none}
+#end{display:none;position:absolute;inset:0;z-index:4;overflow:hidden;flex-direction:column;align-items:center;justify-content:center;gap:3vh;text-align:center;animation:endIn .6s ease-out}
+#end.on{display:flex}
+#end.win{background:radial-gradient(circle,#7a5a00ee,#140f02f5 75%)}
+#end.lose{background:radial-gradient(circle,#4a0a10ee,#0c0204f7 75%)}
+#end.draw{background:radial-gradient(circle,#24324aee,#070a12f5 75%)}
+#end.win::before{content:"";position:absolute;width:220vmax;height:220vmax;left:calc(50% - 110vmax);top:calc(50% - 110vmax);background:repeating-conic-gradient(#ffd84a22 0 9deg,transparent 9deg 24deg);animation:spin 30s linear infinite}
+#end h1,#end p,#end button{position:relative;margin:0}
+#end h1{font-size:clamp(40px,15vh,90px);font-weight:900;animation:pop .7s cubic-bezier(.2,1.8,.4,1) both}
+#end.win h1{color:#ffd84a;text-shadow:0 0 30px #ffb400,0 4px 0 #8a5d00}
+#end.lose h1{color:#ff4655;text-shadow:0 0 30px #b3001b,0 4px 0 #500009;animation:slam .7s ease-in both}
+#end.draw h1{color:#dbe6ff}
+#end p{font-size:clamp(15px,4.5vh,22px);white-space:pre-line;animation:rise .6s .5s both}
+#end button{width:auto;padding:12px 28px;border-radius:30px;background:#fff;color:#111;font-weight:800;animation:rise .6s .9s both}
+#end i{position:absolute;top:-20px;width:8px;height:14px;animation:fall linear infinite}
+@keyframes endIn{from{opacity:0}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pop{from{opacity:0;transform:scale(.2)}}
+@keyframes slam{0%{opacity:0;transform:scale(3)}60%{opacity:1;transform:scale(1)}70%{transform:translateX(-10px)}80%{transform:translateX(8px)}90%{transform:translateX(-4px)}}
+@keyframes rise{from{opacity:0;transform:translateY(20px)}}
+@keyframes fall{to{transform:translate(30px,110vh) rotate(720deg)}}
 #flash{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(200,0,0,.45) 75%,rgba(150,0,0,.9) 100%);opacity:0;pointer-events:none;transition:opacity .5s ease-out}
 #flash.on{opacity:1;transition:none}
 #quit{position:absolute;right:10px;top:calc(58px + env(safe-area-inset-top));width:auto;padding:6px 12px;background:#0008;font-size:12px}
@@ -94,6 +114,7 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
   <div id="feed"></div>
   <div id="msg"></div>
   <div id="hitfx"></div>
+  <div id="end"></div>
   
   <div id="rotate"><div>&#8635;</div>Deite o celular para jogar</div>
   <button id="quit">Sair</button>
@@ -326,6 +347,30 @@ function renderLobby(){
   $("hint").textContent = isHost ? "Sozinho? Escolha a sobrevivência contra bots. Não bloqueie a tela durante a partida: seu celular é o juiz." : "Aguardando o dono da sala começar...";
 }
 
+function outcome(){
+  const me=S.players[myId];
+  if(S.mode==="surv") return "lose";
+  if(S.mode==="teams"){ const sc=teamScore(); return sc[0]===sc[1] ? "draw" : sc[me.team]>sc[1-me.team] ? "win" : "lose"; }
+  const best=Math.max(...Object.values(S.players).map(p=>p.k));
+  if(me.k<best) return "lose";
+  return Object.values(S.players).filter(p=>p.k===best).length>1 ? "draw" : "win";
+}
+function showEnd(){
+  const el=$("end"), me=S.players[myId];
+  if(el.className.startsWith("on")) return;
+  const r=outcome(); el.textContent=""; el.className="on "+r;
+  const colors = r==="win" ? ["#ffd84a","#fff","#2a9dff","#3ee06b","#ff3fc0"] : ["#ff4655","#7a2028","#555"];
+  if(r!=="draw") for(let n=0;n<45;n++){
+    const c=document.createElement("i"); c.style.cssText="left:"+Math.random()*100+"%;background:"+colors[n%colors.length]+";animation-duration:"+((r==="win"?2:4)+Math.random()*3)+"s;animation-delay:-"+Math.random()*5+"s"+(r==="win"?"":";width:5px;height:5px;border-radius:50%");
+    el.append(c);
+  }
+  const add=(tag,text)=>{ const x=document.createElement(tag); x.textContent=text; el.append(x); return x; };
+  add("h1", r==="win"?"VOCÊ GANHOU!":r==="lose"?"VOCÊ PERDEU":"EMPATE");
+  add("p", (S.mode==="surv"?"Você chegou à onda "+S.wave+"\n":"")+"Eliminações: "+me.k+"   Quedas: "+me.d);
+  if(isHost) add("button","Voltar à sala").onpointerup=()=>$("quit").onpointerup();
+  else add("p","Aguardando o dono da sala");
+  (r==="win"?[523,659,784,1047]:r==="lose"?[392,330,262,196]:[440,440]).forEach((f,n)=>setTimeout(()=>beep(f*2,.35,"triangle"),n*180));
+}
 function renderHud(){
   const p = S.players[myId]; if(!p) return;
   $("me").textContent = p.name+" · "+COLORS[p.color][0]+(S.mode==="teams"?" · Time "+"AB"[p.team]:"");
@@ -340,12 +385,10 @@ function renderHud(){
     : S.mode==="treino" ? "Treino · Eliminações "+p.k
     : S.mode==="teams" ? clock+" · A "+teamScore()[0]+" x "+teamScore()[1]+" B" : clock+" · Abates "+p.k+"/"+FFA_GOAL;
   let msg = "";
-  if(S.phase==="end"){
-    msg = S.result+"\n\n"+Object.values(S.players).sort((a,b)=>b.k-a.k).map(x=>x.name+": "+x.k+" abates, "+x.d+" quedas").join("\n")
-      + (isHost?"\n\nToque em Sair para voltar à sala":"\n\nAguardando o dono da sala");
-  } else if(p.hp<=0) msg = S.mode==="surv" ? "Você caiu!\nAguarde a próxima onda" : "Eliminado!\nVolta em "+Math.ceil(p.down)+"s";
+  if(S.phase==="end") showEnd();
+  else { $("end").className=""; if(p.hp<=0) msg = S.mode==="surv" ? "Você caiu!\nAguarde a próxima onda" : "Eliminado!\nVolta em "+Math.ceil(p.down)+"s"; }
   $("msg").textContent = msg;
-  $("msg").style.fontSize = S.phase==="end" ? "19px" : "26px";
+  
 }
 
 function event(e){
