@@ -666,7 +666,11 @@ function hurtSound(){
   if(!audio || !hurtFiles.length) return beep(90,.2,"sawtooth");
   if(performance.now()-hurtAt<300) return; // não empilha em rajadas
   hurtAt=performance.now();
-  const src=audio.createBufferSource(); src.buffer=hurtFiles[Math.random()*hurtFiles.length|0]; // sorteia o grito src.connect(audio.destination); src.start();
+  const src=audio.createBufferSource(), g=audio.createGain();
+  src.buffer=hurtFiles[Math.random()*hurtFiles.length|0];   // sorteia o grito
+  g.gain.value=1.4; src.connect(g).connect(audio.destination); src.start();
+  // a música abaixa por um instante para o grito aparecer
+  if(bgmNode){ const t=audio.currentTime; bgmGain.gain.cancelScheduledValues(t); bgmGain.gain.setTargetAtTime(MUSIC_VOL*CFG.music*.35,t,.03); bgmGain.gain.setTargetAtTime(MUSIC_VOL*CFG.music,t+.7,.3); }
 }
 function loadShotFile(){
   if(audio && !hurtLoading){ hurtLoading=true; [HURT_MP3,HURT2_MP3].forEach(m=>audio.decodeAudioData(bytes(m), x=>hurtFiles.push(x), ()=>{})); }
