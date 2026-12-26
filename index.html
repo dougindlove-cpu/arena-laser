@@ -75,6 +75,10 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
 #quit{right:calc(10px + env(safe-area-inset-right))}
 #gear{right:calc(80px + env(safe-area-inset-right))}
 #top{left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right))}
+#scanBox{display:none;position:absolute;left:50%;top:12%;transform:translateX(-50%);width:min(420px,80%);text-align:center;background:#000b;border-radius:14px;padding:12px;z-index:3;font-size:14px}
+#scanBar{height:10px;background:#fff3;border-radius:5px;margin:10px 0;overflow:hidden}
+#scanFill{height:100%;width:0;background:#3df5ff}
+#scanDone{width:auto;padding:8px 16px;font-size:13px}
 </style>
 </head>
 <body>
@@ -99,6 +103,7 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
     <option value="ffa">Mata-mata (cada um por si)</option>
     <option value="teams">Times</option>
     <option value="surv">Sobrevivência em equipe contra bots</option>
+    <option value="scan">Cenário 360° (escaneia o ambiente) contra drones</option>
   </select>
   <select id="night">
     <option value="">Dia (câmera normal)</option>
@@ -117,6 +122,7 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
   <div id="top"><div><span id="me"></span><div id="hpbar"><div id="hp"></div></div><b id="hpn"></b></div><div id="score" style="text-align:right"></div></div>
   <div id="feed"></div>
   <div id="msg"></div>
+  <div id="scanBox"><b id="scanText"></b><div id="scanBar"><div id="scanFill"></div></div><button id="scanDone">Começar assim mesmo</button></div>
   <div id="hitfx"></div>
   <div id="end"></div>
   
@@ -235,6 +241,7 @@ function addPlayer(id, name){
 
 function handle(id, m){
   const p = S.players[id];
+  if(p && m.t==="ready"){ p.ready=true; sync(); return; }
   if(!p || S.phase!=="play" || p.hp<=0) return;
   const w = WEAPONS[m.w];
   if(m.t==="heal"){
@@ -275,7 +282,7 @@ function damage(id, dmg, by, how, from, reg){
 }
 
 function startMatch(){
-  S.mode = $("mode").value; S.night = !!$("night").value; S.phase = "play"; S.time = MATCH_S; S.wave = 0; S.bots = []; S.result = ""; S.match++;
+  S.scan = $("mode").value==="scan"; S.mode = S.scan ? "surv" : $("mode").value; Object.values(S.players).forEach(p=>p.ready=false); S.night = !!$("night").value; S.phase = "play"; S.time = MATCH_S; S.wave = 0; S.bots = []; S.result = ""; S.match++;
   delete S.players.alvo;
   if(S.mode==="treino") S.players.alvo = {name:"Alvo", color:4, team:1, k:0, d:0};
   Object.values(S.players).forEach(p=>Object.assign(p,{hp:100,k:0,d:0,down:0,shield:3,kits:KITS}));
@@ -291,6 +298,7 @@ function tick(){
     p.shield = Math.max(0, p.shield-dt);
     if(p.hp<=0 && S.mode!=="surv"){ p.down -= dt; if(p.down<=0) Object.assign(p,{hp:100,shield:3,kits:KITS}); }
   });
+  if(S.scan && ps.some(([id,p])=>!p.ready)){ if(++ticks%5===0) sync(); return; }   // espera todos escanearem
   if(S.mode==="surv"){
     if(!S.bots.length){
       S.wave++;
@@ -346,6 +354,7 @@ function apply(s){
   if(matchId!==s.match){ matchId = s.match; ammo = WEAPONS.map(w=>w.mag); busy.fill(0); reloading.fill(false); dragYaw = 0; select(2); }
   trackBots();
   music();
+  scanCheck();
   renderHud();
 }
 
@@ -802,10 +811,10 @@ function view(){
 const seen = {};
 function botScreen(b, V){
   const rel = ((b.yaw - (yaw+dragYaw) + 540)%360+360)%360-180;
-  const f = V.H*.9*V.z;
-  if(Math.abs(rel)>60) return {rel, off:true};
+  const scene = S && S.scan, f = V.H*(scene?1.7:.9)*V.z;
+  if(Math.abs(rel)>(scene?38:60)) return {rel, off:true};
   const d = seen[b.id] = seen[b.id]===undefined ? b.dist : seen[b.id]+(b.dist-seen[b.id])*.04;
-  const size = f/Math.max(2,d)*.9;
+  const size = V.H*.9*V.z/Math.max(2,d)*(scene?1.25:.9);
   return {rel, x:V.W/2+Math.tan(rel*Math.PI/180)*f, y:V.H/2+(hasGyro?pitch*Math.PI/180*f:0), size};
 }
 
@@ -1015,6 +1024,7 @@ function findTargets(w){
 }
 
 function shoot(){
+  if(S && S.scan && (scan.on || Object.values(S.players).some(p=>!p.ready))) return;
   const p=S&&S.players[myId], i=weapon, w=WEAPONS[i], now=performance.now();
   if(innerHeight>innerWidth||(i===0&&performance.now()-drawStart<600)||!playing||!p||p.hp<=0||S.phase!=="play"||reloading[i]||now<busy[i]) return;
   if(ammo[i]<=0) return reload();
@@ -1067,11 +1077,88 @@ function drawNight(g,V,now){
   g.fillStyle=warm; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); g.restore();
 }
 
+/* ---------- cenário 360°: fotografa o ambiente e monta um panorama ---------- */
+const PW=4096, PH=800, PPR=PW/(2*Math.PI), BINS=90;
+const pano=document.createElement("canvas"); pano.width=PW; pano.height=PH;
+const pg2=pano.getContext("2d"), strip=document.createElement("canvas"), sg=strip.getContext("2d");
+let scan = {match:0, on:false, got:new Set(), since:0};
+function scanCheck(){
+  if(!S.scan){ scan.on=false; $("scanBox").style.display="none"; return; }
+  if(scan.match===S.match) return;
+  scan = {match:S.match, on:true, got:new Set(), since:performance.now()};
+  pg2.clearRect(0,0,PW,PH);
+  $("scanBox").style.display="block"; $("scanDone").style.display="";
+}
+function finishScan(){
+  if(!scan.on) return;
+  scan.on=false;
+  if(!scan.got.size){ pg2.fillStyle="#1b2233"; pg2.fillRect(0,0,PW,PH); }
+  else {   // preenche os trechos que ficaram sem foto com o vizinho mais próximo
+    const have=[...scan.got], step=PW/BINS;
+    const copy=document.createElement("canvas"); copy.width=PW; copy.height=PH; copy.getContext("2d").drawImage(pano,0,0);
+    for(let b=0;b<BINS;b++){
+      if(scan.got.has(b)) continue;
+      const near=have.reduce((a,c)=>Math.min(Math.abs(c-b),BINS-Math.abs(c-b))<Math.min(Math.abs(a-b),BINS-Math.abs(a-b))?c:a);
+      pg2.drawImage(copy, near*step,0,step,PH, b*step,0,step+1,PH);
+    }
+  }
+  pg2.globalCompositeOperation="destination-over";   // tapa frestas entre as fotos
+  for(const o of [-24,24,-60,60]) pg2.drawImage(pano,o,0);
+  pg2.globalCompositeOperation="source-over";
+  stream && stream.getTracks().forEach(t=>t.stop()); stream=null; $("video").srcObject=null;   // câmera desliga
+  $("scanDone").style.display="none"; $("scanFill").style.width="100%";
+  send({t:"ready"});
+}
+function capture(){
+  const v=$("video"); if(!v.videoWidth) return;
+  const ang=((yaw+dragYaw)%360+360)%360, bin=Math.floor(ang/(360/BINS));
+  if(scan.got.has(bin) || Math.abs(pitch)>25) return;
+  const vw=v.videoWidth, vh=v.videoHeight, fv=vw/2/Math.tan(33*Math.PI/180);   // câmera com cerca de 66° de abertura
+  const span=10*Math.PI/180, sw0=2*fv*Math.tan(span/2), dw=Math.ceil(span*PPR), dh=Math.round(vh*PPR/fv);
+  strip.width=dw; strip.height=dh;
+  sg.drawImage(v,(vw-sw0)/2,0,sw0,vh,0,0,dw,dh);
+  const fade=sg.createLinearGradient(0,0,dw,0);   // bordas suaves para esconder emendas
+  fade.addColorStop(0,"rgba(0,0,0,0)"); fade.addColorStop(.3,"#000"); fade.addColorStop(.7,"#000"); fade.addColorStop(1,"rgba(0,0,0,0)");
+  sg.globalCompositeOperation="destination-in"; sg.fillStyle=fade; sg.fillRect(0,0,dw,dh);
+  const x=ang*Math.PI/180*PPR-dw/2, y=(PH-dh)/2-pitch*Math.PI/180*PPR;
+  for(const o of [-PW,0,PW]){
+    // repete nas bordas para o panorama fechar os 360°
+    pg2.drawImage(strip,x+o,y);
+  }
+  scan.got.add(bin);
+}
+function drawScenery(g,V){
+  if(!S || !S.scan) return;
+  if(scan.on){
+    capture();
+    const pct=Math.round(scan.got.size/BINS*100);
+    $("scanFill").style.width=pct+"%";
+    $("scanText").textContent = !hasGyro && performance.now()-scan.since>3000 && !scan.got.size
+      ? "Sensor de movimento não encontrado. Permita o acesso ou comece assim mesmo."
+      : "Segure o celular reto e gire devagar, sem sair do lugar: "+pct+"%";
+    if(pct>=97) finishScan();
+    return;
+  }
+  const me=S.players[myId], waiting=Object.values(S.players).some(p=>!p.ready);
+  $("scanBox").style.display = waiting ? "block" : "none";
+  if(waiting) $("scanText").textContent = me && me.ready ? "Cenário pronto! Esperando os outros jogadores..." : "Enviando...";
+  const f=V.H*1.7*V.z, cx=V.W/2, k=f/PPR, dh=PH*k;
+  const top=V.H/2-dh/2+pitch*Math.PI/180*f, look=(yaw+dragYaw)*Math.PI/180;
+  g.fillStyle="#10141f"; g.fillRect(0,0,V.W,V.H);
+  for(let x=0;x<V.W;x+=6){
+    const a0=look+Math.atan((x-cx)/f), a1=look+Math.atan((x+6-cx)/f);
+    const sx=((a0*PPR)%PW+PW)%PW, sw1=Math.max(1,(a1-a0)*PPR);
+    g.drawImage(pano, Math.min(sx,PW-sw1),0,sw1,PH, x,top,7,dh);
+  }
+  g.fillStyle="rgba(20,30,60,.22)"; g.fillRect(0,0,V.W,V.H);   // clima de jogo
+}
+
 function draw(){
   if(!playing) return;
   const c=$("hud"), g=c.getContext("2d"), V=view(), dpr=Math.min(2,window.devicePixelRatio||1);
   if(c.width!==Math.round(V.W*dpr)||c.height!==Math.round(V.H*dpr)){ c.width=Math.round(V.W*dpr); c.height=Math.round(V.H*dpr); }
   g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,V.W,V.H);
+  drawScenery(g,V);
   const cx=V.W/2, cy=V.H/2, now=performance.now();
   if(S && S.mode==="surv"){
     const max = 30+S.wave*10, sprite=renderDrone(now); let left=0, right=0;
@@ -1130,6 +1217,7 @@ const release = ()=>{ clearInterval(auto); };
 $("fire").addEventListener("pointerdown", e=>{ e.preventDefault(); unlock(); release(); shoot(); if(WEAPONS[weapon].auto) auto=setInterval(()=>WEAPONS[weapon].auto?shoot():release(), 40); });
 ["pointerup","pointercancel","pointerleave"].forEach(n=>$("fire").addEventListener(n,release));
 $("reload").onpointerdown = reload;
+$("scanDone").onpointerup = finishScan;
 // mantém o jogo exatamente dentro da parte visível da tela
 function fit(){
   const vv=window.visualViewport, el=$("game"); if(!vv) return;
