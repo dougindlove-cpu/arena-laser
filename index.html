@@ -131,6 +131,10 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
 #loadPct{font-size:clamp(11px,3.2vh,16px);line-height:1}
 #tip{font-size:clamp(13px,4.4vh,22px);background:#000b;border-left:3px solid #e3262f;padding:5px 14px;max-width:92%;white-space:normal;text-align:center;width:max-content}
 #tip b{font-family:"Black Ops One",Impact,sans-serif;font-weight:400;color:#ff4655;margin-right:8px}
+#colors{display:flex;gap:8px}
+#colors button{flex:1;min-width:0;width:auto;height:58px;padding:0 2px;border-radius:12px;border:3px solid transparent;transform:none;clip-path:none;font:700 11px "Rajdhani",system-ui,sans-serif;letter-spacing:0;color:#fff;text-shadow:0 1px 3px #000,0 0 4px #000;animation:none}
+#colors button.sel{border-color:#fff;box-shadow:0 0 14px #fff8}
+#colors button:disabled{opacity:.3}
 #embers{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:10}
 #mute{position:fixed;right:calc(10px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top));z-index:8;width:auto;padding:6px 12px;font-size:13px;background:#000a;border:1px solid #ff2a2a55}
 @keyframes zoom{from{transform:scale(1)}to{transform:scale(1.07)}}
@@ -166,6 +170,9 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
   <p class="small">Passe este código para os amigos:</p>
   <div class="code" id="code"></div>
   <div id="list" class="box"></div>
+  <p class="small">Escolha a cor da camiseta que você está usando:</p>
+  <div id="colors"></div>
+  <button id="myTeam"></button>
   <select id="mode">
     <option value="treino">Treino sozinho (mirar em pessoas)</option>
     <option value="ffa">Mata-mata (cada um por si)</option>
@@ -260,7 +267,7 @@ function createRoom(){
   peer.on("open", ()=>{
     isHost = true; myId = "host";
     S = {phase:"lobby", mode:"ffa", players:{}, bots:[], time:MATCH_S, wave:0, result:"", match:0};
-    addPlayer("host", myName());
+    addPlayer("host", myName(), savedColor());
     $("code").textContent = code; $("err").textContent = ""; show("lobby"); sync();
     setInterval(tick, 200);
   });
@@ -269,7 +276,7 @@ function createRoom(){
     c.on("data", m=>{
       if(m.t==="hello"){
         if(Object.keys(S.players).length>=5){ c.send({t:"full"}); return; }
-        conns[c.peer] = c; addPlayer(c.peer, String(m.name).slice(0,12)); sync();
+        conns[c.peer] = c; addPlayer(c.peer, String(m.name).slice(0,12), m.color); sync();
       } else if(conns[c.peer]) handle(c.peer, m);
     });
     c.on("close", ()=>{ delete conns[c.peer]; delete S.players[c.peer]; sync(); });
@@ -287,7 +294,7 @@ function joinRoom(){
   peer.on("open", id=>{
     myId = id;
     hostConn = peer.connect(peerId(code), {reliable:true});
-    hostConn.on("open", ()=>hostConn.send({t:"hello", name:myName()}));
+    hostConn.on("open", ()=>hostConn.send({t:"hello", name:myName(), color:savedColor()}));
     hostConn.on("data", m=>{
       if(m.t==="state"){ clearTimeout(timeout); $("code").textContent = code; apply(m.s); }
       else if(m.t==="ev") event(m);
@@ -302,14 +309,21 @@ function sync(){ Object.values(conns).forEach(c=>c.open && c.send({t:"state", s:
 function emit(e){ e.t="ev"; Object.values(conns).forEach(c=>c.open && c.send(e)); event(e); }
 
 /* ---------- regras (rodam no celular do dono da sala) ---------- */
-function addPlayer(id, name){
-  const used = Object.values(S.players).map(p=>p.color);
-  const color = [0,1,2,3,4].find(i=>!used.includes(i));
+const savedColor = () => { try{ const c=localStorage.getItem("dsColor"); return c===null ? null : +c; }catch(e){ return null; } };
+const colorFree = (c, id) => Number.isInteger(c) && !!COLORS[c] && !Object.entries(S.players).some(([k,p])=>k!==id && p.color===c);
+function addPlayer(id, name, want){
+  const color = colorFree(want, id) ? want : [0,1,2,3,4].find(i=>colorFree(i, id));
   S.players[id] = {name, color, team:color%2, hp:100, k:0, d:0, down:0, shield:0, kits:KITS};
 }
 
 function handle(id, m){
   const p = S.players[id];
+  if(p && (m.t==="color" || m.t==="team")){   // só dá para trocar na sala
+    if(S.phase!=="lobby") return;
+    if(m.t==="team") p.team = 1-p.team;
+    else if(colorFree(m.c, id)) p.color = m.c;
+    sync(); return;
+  }
   if(p && m.t==="ready"){ p.ready=true; sync(); return; }
   if(p && m.t==="loaded"){ p.loaded=true; sync(); return; }
   if(stillLoading()) return;
@@ -447,6 +461,16 @@ function renderLobby(){
     b.disabled = !isHost; b.onclick = ()=>{ p.team = 1-p.team; sync(); };
     row.append(b); list.append(row);
   }
+  const me = S.players[myId], colors = $("colors"); colors.textContent = "";
+  COLORS.forEach(([n,hex],c)=>{
+    const b = document.createElement("button"), mine = me && me.color===c;
+    b.textContent = (mine?"✓ ":"")+n; b.style.background = hex; b.className = mine?"sel":"";
+    b.disabled = !colorFree(c, myId);
+    b.onclick = ()=>{ try{ localStorage.setItem("dsColor", c); }catch(e){} send({t:"color", c}); };
+    colors.append(b);
+  });
+  $("myTeam").textContent = me ? "Meu time: "+"AB"[me.team]+" (toque para trocar)" : "";
+  $("myTeam").onclick = ()=>send({t:"team"});
   $("mode").disabled = $("night").disabled = $("start").disabled = !isHost;
   $("hint").textContent = isHost ? "Sozinho? Escolha a sobrevivência contra bots. Não bloqueie a tela durante a partida: seu celular é o juiz." : "Aguardando o dono da sala começar...";
 }
@@ -625,6 +649,7 @@ function loadArms(){
   new THREE.GLTFLoader().parse(bytes(ARMS_GLB), "", g=>{
     const model=g.scene, K=.02, PIVOT=new THREE.Vector3(.2,-.18,-.56);
     model.traverse(o=>{ if(o.isMesh){ o.frustumCulled=false; if(o.material){ o.material.envMapIntensity=.7; } } });
+    skinTone(model, /^arms$/, .75);
     const mixer=new THREE.AnimationMixer(model); mixer.clipAction(g.animations[0]).play(); mixer.setTime(CLIP.idle);
     const holder=new THREE.Group(), pivot=new THREE.Group();
     holder.add(model); holder.scale.setScalar(K); holder.rotation.y=Math.PI;
@@ -650,6 +675,7 @@ function loadMp5(){
   new THREE.GLTFLoader().parse(bytes(MP5_GLB), "", g=>{
     const PIVOT=new THREE.Vector3(.1,-.15,-.35), model=g.scene, holder=new THREE.Group(), pivot=new THREE.Group();
     model.traverse(o=>{ if(o.isMesh){ o.frustumCulled=false; o.material.envMapIntensity=.7; if(/Layered/.test(o.material.name)) blacken(o.material); } });
+    skinTone(model, /BareArm/);
     model.position.y=-1.62; holder.add(model); holder.rotation.y=Math.PI;
     holder.position.set(0,0,-.04).sub(PIVOT); pivot.add(holder); pivot.position.copy(PIVOT);
     pivot.scale.setScalar(1.25); // tamanho da arma e dos braços na tela
@@ -669,6 +695,7 @@ function loadAk(){
     const PIVOT=new THREE.Vector3(.1,-.15,-.4), K=.4, EYE=new THREE.Vector3(0,.2,-.04);
     const model=g.scene, holder=new THREE.Group(), pivot=new THREE.Group();
     model.traverse(o=>{ if(o.isMesh){ o.frustumCulled=false; o.material.envMapIntensity=.45; } });
+    skinTone(model, /^TEXTURA$/, .77);
     holder.add(model); holder.scale.setScalar(K); holder.rotation.y=Math.PI;
     holder.position.set(EYE.x*K, -EYE.y*K, EYE.z*K).sub(PIVOT); pivot.add(holder); pivot.position.copy(PIVOT);
     const flash=new THREE.Sprite(gun.flash.material);
@@ -692,12 +719,40 @@ function animAk(now,o,alive){
   m.pivot.rotation.set(o.rx+kick2*.022, o.ry, o.rz);
   m.flash.visible = now<flashUntil;
 }
+// mesma cor de pele em todas as armas: cada modelo vem com a sua, aqui todas são repintadas
+const SKIN=[196,142,112];
+function skinTone(model, names, gain=1){   // gain compensa a luz, que bate diferente em cada modelo
+  model.traverse(o=>{
+    if(!o.isMesh || !names.test(o.material.name) || !o.material.map || !o.material.map.image) return;
+    const old=o.material, t=old.map, im=t.image, c=document.createElement("canvas"); c.width=im.width; c.height=im.height;
+    const g=c.getContext("2d",{willReadFrequently:true}); g.drawImage(im,0,0);
+    const img=g.getImageData(0,0,c.width,c.height), d=img.data, lum=i=>d[i]*.3+d[i+1]*.59+d[i+2]*.11;
+    // brilho médio só da parte da textura que os braços usam
+    const uv=o.geometry.attributes.uv, div=uv.normalized ? (uv.array instanceof Uint16Array?65535:uv.array instanceof Int16Array?32767:uv.array instanceof Uint8Array?255:1) : 1;
+    let sum=0, n=0;
+    for(let k=0;k<uv.count;k+=3){
+      const u=uv.getX(k)/div*t.repeat.x+t.offset.x, v=uv.getY(k)/div*t.repeat.y+t.offset.y;
+      const x=Math.floor((u-Math.floor(u))*c.width), y=Math.floor((v-Math.floor(v))*c.height);
+      sum+=lum((y*c.width+x)*4); n++;
+    }
+    const mean=Math.max(20,sum/n);
+    for(let i=0;i<d.length;i+=4){
+      const f=Math.max(.4,Math.min(1.35,Math.pow(lum(i)/mean,.6)));   // guarda as sombras e detalhes
+      d[i]=SKIN[0]*f*gain; d[i+1]=SKIN[1]*f*gain; d[i+2]=SKIN[2]*f*gain;
+    }
+    g.putImageData(img,0,0);
+    const map=new THREE.CanvasTexture(c);
+    ["flipY","wrapS","wrapT","encoding"].forEach(k=>map[k]=t[k]); map.offset.copy(t.offset); map.repeat.copy(t.repeat);
+    o.material=new THREE.MeshStandardMaterial({map, roughness:.72, metalness:0, envMapIntensity:.4, side:old.side});
+  });
+}
 function blacken(m){ m.color.setScalar(.16); m.envMapIntensity=.3; }
 function loadPistol(){
   if(!THREE.GLTFLoader) return;
   new THREE.GLTFLoader().parse(bytes(PIST_GLB), "", g=>{
     const PIVOT=new THREE.Vector3(.1,-.15,-.35), model=g.scene, holder=new THREE.Group(), pivot=new THREE.Group();
     model.traverse(o=>{ if(o.isMesh){ o.frustumCulled=false; o.material.envMapIntensity=.7; if(o.material.name==="Material_219") blacken(o.material); } });
+    skinTone(model, /Hand|jacket/);
     model.position.set(-.03,-1.58,-.02); holder.add(model); holder.rotation.y=Math.PI;
     holder.position.copy(PIVOT).negate(); pivot.add(holder); pivot.position.copy(PIVOT);
     pivot.scale.setScalar(1.15); // tamanho na tela
@@ -1402,7 +1457,7 @@ function draw(){
     for(const [sx,sy] of [[1,1],[1,-1],[-1,1],[-1,-1]]){ g.moveTo(cx+sx*7,cy+sy*7); g.lineTo(cx+sx*17,cy+sy*17); }
     g.stroke();
   }
-  if(now<flashUntil && !(gun&&weapon<3)){ g.strokeStyle="#ffe34d"; g.lineWidth=4; g.beginPath(); g.moveTo(cx,V.H); g.lineTo(cx,cy); g.stroke(); }
+  if(now<flashUntil && !(gun&&weapon<4)){ g.strokeStyle="#ffe34d"; g.lineWidth=4; g.beginPath(); g.moveTo(cx,V.H); g.lineTo(cx,cy); g.stroke(); }
   drawGun(now);
   requestAnimationFrame(draw);
 }
