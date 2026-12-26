@@ -100,6 +100,10 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
     <option value="teams">Times</option>
     <option value="surv">Sobrevivência em equipe contra bots</option>
   </select>
+  <select id="night">
+    <option value="">Dia (câmera normal)</option>
+    <option value="1">Noite (escuro com lanterna)</option>
+  </select>
   <button class="main" id="start">Começar partida</button>
   <p class="small" id="hint"></p>
   <p class="small">MP5: “Animated MP5” por JUST (sketchfab.com/teenjust500), CC BY 4.0, adaptada. “Animated Pistol” por JUST, CC BY 4.0, adaptada. “Buster Drone” por LaVADraGoN, CC BY 4.0, adaptado</p>
@@ -271,7 +275,7 @@ function damage(id, dmg, by, how, from, reg){
 }
 
 function startMatch(){
-  S.mode = $("mode").value; S.phase = "play"; S.time = MATCH_S; S.wave = 0; S.bots = []; S.result = ""; S.match++;
+  S.mode = $("mode").value; S.night = !!$("night").value; S.phase = "play"; S.time = MATCH_S; S.wave = 0; S.bots = []; S.result = ""; S.match++;
   delete S.players.alvo;
   if(S.mode==="treino") S.players.alvo = {name:"Alvo", color:4, team:1, k:0, d:0};
   Object.values(S.players).forEach(p=>Object.assign(p,{hp:100,k:0,d:0,down:0,shield:3,kits:KITS}));
@@ -356,7 +360,7 @@ function renderLobby(){
     b.disabled = !isHost; b.onclick = ()=>{ p.team = 1-p.team; sync(); };
     row.append(b); list.append(row);
   }
-  $("mode").disabled = $("start").disabled = !isHost;
+  $("mode").disabled = $("night").disabled = $("start").disabled = !isHost;
   $("hint").textContent = isHost ? "Sozinho? Escolha a sobrevivência contra bots. Não bloqueie a tela durante a partida: seu celular é o juiz." : "Aguardando o dono da sala começar...";
 }
 
@@ -1043,6 +1047,26 @@ function select(i){
 }
 
 let flashUntil=0, markUntil=0;
+/* ---------- modo noturno: escurece a câmera e abre o facho da lanterna ---------- */
+let beam = null;
+function drawNight(g,V,now){
+  const lit = now<flashUntil;   // o clarão do tiro ilumina o ambiente
+  // a lanterna está na arma: o facho acompanha o movimento dela
+  const x = V.W/2 + Math.max(-.09,Math.min(.09,sw.x.x))*V.W*1.3 + Math.sin(now/900)*3;
+  const y = V.H/2 - Math.max(-.07,Math.min(.07,sw.y.x))*V.H*1.3 + Math.sin(now/650)*3;
+  const r = V.H*.46;
+  beam = {x,y,r};
+  g.fillStyle="rgba(0,14,6,.18)"; g.fillRect(0,0,V.W,V.H);
+  const dark = lit ? .55 : .96;
+  const gr = g.createRadialGradient(x,y,r*.35, x,y,r*1.35);
+  gr.addColorStop(0,"rgba(1,3,10,0)"); gr.addColorStop(.45,"rgba(1,3,10,"+dark*.35+")"); gr.addColorStop(1,"rgba(1,3,10,"+dark+")");
+  g.fillStyle=gr; g.fillRect(0,0,V.W,V.H);
+  g.save(); g.globalCompositeOperation="lighter";   // luz levemente quente no centro
+  const warm = g.createRadialGradient(x,y,0,x,y,r);
+  warm.addColorStop(0,"rgba(255,244,210,.13)"); warm.addColorStop(.7,"rgba(255,240,200,.05)"); warm.addColorStop(1,"rgba(255,240,200,0)");
+  g.fillStyle=warm; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); g.restore();
+}
+
 function draw(){
   if(!playing) return;
   const c=$("hud"), g=c.getContext("2d"), V=view(), dpr=Math.min(2,window.devicePixelRatio||1);
@@ -1059,12 +1083,15 @@ function draw(){
       else { g.fillStyle="#889"; g.beginPath(); g.arc(s.x,s.y,k*.25,0,7); g.fill(); }
       g.fillStyle="#3ee06b"; g.fillRect(s.x-k*.3,s.y-k*.62,k*.6*b.hp/max,5);
     });
+    if(S.night) drawNight(g,V,now);
     drawBooms(g,V,now);
     drawBolts(g,V,now);
     g.fillStyle="#ffdd33"; g.font="bold 22px system-ui";
     if(left) g.fillText("◀ "+left, 10, cy);
     if(right) g.fillText(right+" ▶", V.W-60, cy);
   }
+  if(S && S.night && S.mode!=="surv") drawNight(g,V,now);
+  $("gun").style.filter = S && S.night && now>=flashUntil ? "brightness(.5) saturate(.8)" : "";
   if(S && S.mode!=="surv") for(const t of tags){
     const q=S.players[t.id], me=S.players[myId];
     if(!q || q.hp<=0 || (S.mode==="teams" && me && q.team===me.team)) continue;
@@ -1072,6 +1099,8 @@ function draw(){
     const m=glide[t.id] || (glide[t.id]={x:tx,y:ty});
     m.x+=(tx-m.x)*.35; m.y+=(ty-m.y)*.35;
     const x0=m.x, y0=m.y;
+    // no escuro, o nome só aparece se a lanterna estiver sobre o adversário
+    if(S.night && beam && Math.abs(tx-beam.x)>beam.r) continue;
     g.fillStyle="#000a"; g.fillRect(x0-41,y0-1,82,8);
     g.fillStyle="#ff3040"; g.fillRect(x0-40,y0,80*q.hp/100,6);
     g.fillStyle="#fff"; g.font="bold 12px system-ui"; g.textAlign="center"; g.fillText(q.name+" "+q.hp,x0,y0-5); g.textAlign="start";
