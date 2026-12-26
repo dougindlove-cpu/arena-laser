@@ -21,7 +21,7 @@ p.small{font-size:13px;color:#9fb0d0;line-height:1.5}
 .pl button{width:auto;margin-left:auto;padding:8px 12px}
 .dot{width:22px;height:22px;border-radius:50%;flex:none}
 #game{position:fixed;inset:0;display:none;overflow:hidden;background:#000}
-#game video,#game canvas{position:absolute;inset:0;width:100%;height:100%}
+#game video,#game canvas,#game #world{position:absolute;inset:0;width:100%;height:100%}
 #game video{object-fit:cover}
 #top{position:absolute;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;font-weight:700;text-shadow:0 1px 3px #000;font-size:14px}
 #hpbar{width:140px;height:14px;background:#0008;border-radius:7px;overflow:hidden;margin-top:4px}
@@ -760,6 +760,7 @@ function unlock(){ // precisa acontecer dentro de um toque (exigência do iPhone
 function orient(e){
   if(e.alpha==null) return;
   hasGyro = true;
+  rawAngles = [e.alpha, e.beta, e.gamma];
   const r=Math.PI/180, a=e.alpha*r, b=e.beta*r, g=e.gamma*r;
   // direção para onde a câmera traseira aponta
   const x=-Math.cos(a)*Math.sin(g)-Math.sin(a)*Math.sin(b)*Math.cos(g);
@@ -861,6 +862,7 @@ function view(){
 }
 const seen = {};
 function botScreen(b, V){
+  if(S && S.scan && worldCam) return scanBot(b,V);
   const rel = ((b.yaw - (yaw+dragYaw) + 540)%360+360)%360-180;
   const scene = S && S.scan, f = V.H*(scene?1.7:.9)*V.z;
   if(Math.abs(rel)>(scene?38:60)) return {rel, off:true};
@@ -1128,80 +1130,145 @@ function drawNight(g,V,now){
   g.fillStyle=warm; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); g.restore();
 }
 
-/* ---------- cenário 360°: fotografa o ambiente e monta um panorama ---------- */
-const PW=4096, PH=800, PPR=PW/(2*Math.PI), BINS=90;
-const pano=document.createElement("canvas"); pano.width=PW; pano.height=PH;
-const pg2=pano.getContext("2d"), strip=document.createElement("canvas"), sg=strip.getContext("2d");
-let scan = {match:0, on:false, got:new Set(), since:0};
+/* ---------- cenário esférico: cada foto fica presa na direção em que foi tirada ---------- */
+const RAD=Math.PI/180;
+let world=null, worldCam=null, rawAngles=null;
+let scan = {match:0, on:false, shots:[], left:[], since:0, lastQ:null, lastT:0};
+// pontos espalhados pela esfera inteira, usados para medir o que falta fotografar
+const POINTS = Array.from({length:110},(_,i)=>{
+  const y=1-2*(i+.5)/110, r=Math.sqrt(1-y*y), a=i*2.39996323;
+  return {x:Math.cos(a)*r, y, z:Math.sin(a)*r};
+});
+function initWorld(){
+  if(world) return true;
+  if(!window.THREE) return false;
+  const canvas=document.createElement("canvas");
+  canvas.id="world"; canvas.style.cssText="pointer-events:none;display:none";
+  $("game").insertBefore(canvas, $("hud"));
+  const r=new THREE.WebGLRenderer({canvas, antialias:false});
+  r.setPixelRatio(Math.min(1.5,devicePixelRatio||1));
+  const scene=new THREE.Scene(); scene.background=new THREE.Color(0x1b2030);
+  worldCam=new THREE.PerspectiveCamera(40,1,.05,10); worldCam.rotation.order="YXZ";
+  // máscara com bordas suaves para uma foto se misturar com a outra
+  const m=document.createElement("canvas"); m.width=m.height=128;
+  const g=m.getContext("2d"), img=g.createImageData(128,128), ease=v=>{ v=Math.max(0,Math.min(1,v)); return v*v*(3-2*v); };
+  for(let y=0;y<128;y++) for(let x=0;x<128;x++){
+    const k=(y*128+x)*4, a=255*ease(Math.min(x,127-x)/28)*ease(Math.min(y,127-y)/28);
+    img.data[k]=img.data[k+1]=img.data[k+2]=a; img.data[k+3]=255;
+  }
+  g.putImageData(img,0,0);
+  world={r, scene, canvas, mask:new THREE.CanvasTexture(m)};
+  return true;
+}
+function orientationQuat(){   // para onde o celular está apontando, em 3D
+  const q=new THREE.Quaternion();
+  if(hasGyro && rawAngles){
+    const [al,be,ga]=rawAngles;
+    q.setFromEuler(new THREE.Euler(be*RAD, al*RAD, -ga*RAD, "YXZ"));
+    q.multiply(new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2));
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1), -screenAngle()*RAD));
+    q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0), -dragYaw*RAD));
+  } else q.setFromEuler(new THREE.Euler(pitch*RAD, -(yaw+dragYaw)*RAD, 0, "YXZ"));
+  return q;
+}
 function scanCheck(){
-  if(!S.scan){ scan.on=false; $("scanBox").style.display="none"; return; }
+  if(!S.scan){ scan.on=false; $("scanBox").style.display="none"; if(world) world.canvas.style.display="none"; return; }
   if(scan.match===S.match) return;
-  scan = {match:S.match, on:true, got:new Set(), since:performance.now()};
-  pg2.clearRect(0,0,PW,PH);
+  if(world) scan.shots.forEach(s=>{ world.scene.remove(s.mesh, s.under); s.mesh.material.map.dispose(); s.mesh.material.dispose(); s.mesh.geometry.dispose(); });
+  scan = {match:S.match, on:true, shots:[], left:POINTS.slice(), since:performance.now(), lastQ:null, lastT:0};
+  if(initWorld()) world.canvas.style.display="none";
   $("scanBox").style.display="block"; $("scanDone").style.display="";
 }
 function finishScan(){
   if(!scan.on) return;
   scan.on=false;
-  if(!scan.got.size){ pg2.fillStyle="#1b2233"; pg2.fillRect(0,0,PW,PH); }
-  else {   // preenche os trechos que ficaram sem foto com o vizinho mais próximo
-    const have=[...scan.got], step=PW/BINS;
-    const copy=document.createElement("canvas"); copy.width=PW; copy.height=PH; copy.getContext("2d").drawImage(pano,0,0);
-    for(let b=0;b<BINS;b++){
-      if(scan.got.has(b)) continue;
-      const near=have.reduce((a,c)=>Math.min(Math.abs(c-b),BINS-Math.abs(c-b))<Math.min(Math.abs(a-b),BINS-Math.abs(a-b))?c:a);
-      pg2.drawImage(copy, near*step,0,step,PH, b*step,0,step+1,PH);
-    }
+  if(world){
+    world.canvas.style.display="block";
+    stream && stream.getTracks().forEach(t=>t.stop()); stream=null; $("video").srcObject=null;   // câmera desliga
   }
-  pg2.globalCompositeOperation="destination-over";   // tapa frestas entre as fotos
-  for(const o of [-24,24,-60,60]) pg2.drawImage(pano,o,0);
-  pg2.globalCompositeOperation="source-over";
-  stream && stream.getTracks().forEach(t=>t.stop()); stream=null; $("video").srcObject=null;   // câmera desliga
   $("scanDone").style.display="none"; $("scanFill").style.width="100%";
   send({t:"ready"});
 }
-function capture(){
+function capture(q, now){
   const v=$("video"); if(!v.videoWidth) return;
-  const ang=((yaw+dragYaw)%360+360)%360, bin=Math.floor(ang/(360/BINS));
-  if(scan.got.has(bin) || Math.abs(pitch)>25) return;
-  const vw=v.videoWidth, vh=v.videoHeight, fv=vw/2/Math.tan(33*Math.PI/180);   // câmera com cerca de 66° de abertura
-  const span=10*Math.PI/180, sw0=2*fv*Math.tan(span/2), dw=Math.ceil(span*PPR), dh=Math.round(vh*PPR/fv);
-  strip.width=dw; strip.height=dh;
-  sg.drawImage(v,(vw-sw0)/2,0,sw0,vh,0,0,dw,dh);
-  const fade=sg.createLinearGradient(0,0,dw,0);   // bordas suaves para esconder emendas
-  fade.addColorStop(0,"rgba(0,0,0,0)"); fade.addColorStop(.3,"#000"); fade.addColorStop(.7,"#000"); fade.addColorStop(1,"rgba(0,0,0,0)");
-  sg.globalCompositeOperation="destination-in"; sg.fillStyle=fade; sg.fillRect(0,0,dw,dh);
-  const x=ang*Math.PI/180*PPR-dw/2, y=(PH-dh)/2-pitch*Math.PI/180*PPR;
-  for(const o of [-PW,0,PW]){
-    // repete nas bordas para o panorama fechar os 360°
-    pg2.drawImage(strip,x+o,y);
-  }
-  scan.got.add(bin);
+  // só fotografa com o celular quase parado, para não borrar
+  const speed = scan.lastQ ? q.angleTo(scan.lastQ)/Math.max(.001,(now-scan.lastT)/1000) : 0;
+  scan.lastQ=q; scan.lastT=now;
+  if(speed>50*RAD) return;
+  const dir=new THREE.Vector3(0,0,-1).applyQuaternion(q);
+  const vw=v.videoWidth, vh=v.videoHeight, fv=Math.max(vw,vh)/2/Math.tan(33*RAD);   // câmera com cerca de 66° de abertura
+  const inv=q.clone().invert(), mx=vw/fv/2*.75, my=vh/fv/2*.75;
+  const remaining=scan.left.filter(p=>{ const l=new THREE.Vector3(p.x,p.y,p.z).applyQuaternion(inv); return !(l.z<0 && Math.abs(l.x/-l.z)<mx && Math.abs(l.y/-l.z)<my); });
+  // nova foto se for uma direção nova, ou se apanhar uma bolinha que ainda falta
+  const near=Math.min(9, ...scan.shots.map(s=>s.dir.angleTo(dir)));
+  if(near<6*RAD || (near<19*RAD && remaining.length===scan.left.length)) return;
+  const c=document.createElement("canvas"); c.width=Math.round(vw*Math.min(1,640/vw)); c.height=Math.round(vh*Math.min(1,640/vw));
+  c.getContext("2d").drawImage(v,0,0,c.width,c.height);
+  const tex=new THREE.CanvasTexture(c); tex.minFilter=THREE.LinearFilter; tex.generateMipmaps=false;
+  const mesh=new THREE.Mesh(new THREE.PlaneGeometry(vw/fv, vh/fv),
+    new THREE.MeshBasicMaterial({map:tex, alphaMap:world.mask, transparent:true, depthTest:false, depthWrite:false}));
+  mesh.position.copy(dir); mesh.quaternion.copy(q); mesh.renderOrder=scan.shots.length+1;
+  world.scene.add(mesh);
+  // cópia ampliada por baixo de todas as fotos: tampa as falhas entre elas
+  const under=new THREE.Mesh(mesh.geometry, mesh.material);
+  under.position.copy(dir); under.quaternion.copy(q); under.scale.set(2,2,1); under.renderOrder=0;
+  world.scene.add(under);
+  scan.shots.push({dir, mesh, under});
+  scan.left=remaining;
+}
+function aimCamera(V){
+  const q=orientationQuat();
+  worldCam.quaternion.copy(q);
+  const f=V.H*1.5*V.z;
+  worldCam.fov=2*Math.atan(V.H/2/f)/RAD; worldCam.aspect=V.W/V.H;
+  worldCam.updateProjectionMatrix(); worldCam.updateMatrixWorld(true);
+  return q;
+}
+function onScreen(dir,V){   // projeta uma direção do mundo na tela (null = atrás de você)
+  if(new THREE.Vector3(0,0,-1).applyQuaternion(worldCam.quaternion).dot(dir)<.3) return null;
+  const p=dir.clone().project(worldCam);
+  return {x:(p.x+1)/2*V.W, y:(1-p.y)/2*V.H};
+}
+function scanBot(b,V){
+  const a=b.yaw*RAD, dir=new THREE.Vector3(Math.sin(a),0,-Math.cos(a));
+  const look=new THREE.Vector3(0,0,-1).applyQuaternion(worldCam.quaternion);
+  const rel=((b.yaw-Math.atan2(look.x,-look.z)/RAD+540)%360+360)%360-180;
+  const p=onScreen(dir,V);
+  if(!p || p.x<-60 || p.x>V.W+60 || p.y<-120 || p.y>V.H+120) return {rel, off:true};
+  const d = seen[b.id] = seen[b.id]===undefined ? b.dist : seen[b.id]+(b.dist-seen[b.id])*.04;
+  return {rel, x:p.x, y:p.y, size:V.H*1.1*V.z/Math.max(2,d)};
 }
 function drawScenery(g,V){
-  if(!S || !S.scan) return;
+  if(!S || !S.scan || !world) {
+    if(S && S.scan && scan.on) $("scanText").textContent="Recurso 3D não carregou. Verifique a internet.";
+    return;
+  }
+  const now=performance.now(), q=aimCamera(V);
   if(scan.on){
-    capture();
-    const pct=Math.round(scan.got.size/BINS*100);
+    capture(q, now);
+    const done=POINTS.length-scan.left.length, pct=Math.floor(done/POINTS.length*100);
     $("scanFill").style.width=pct+"%";
-    $("scanText").textContent = !hasGyro && performance.now()-scan.since>3000 && !scan.got.size
-      ? "Sensor de movimento não encontrado. Permita o acesso ou comece assim mesmo."
-      : "Segure o celular reto e gire devagar, sem sair do lugar: "+pct+"%";
-    if(pct>=97) finishScan();
+    const miss=[];
+    if(scan.left.some(p=>p.y>.6)) miss.push("teto");
+    if(scan.left.some(p=>Math.abs(p.y)<=.6)) miss.push("paredes");
+    if(scan.left.some(p=>p.y<-.6)) miss.push("chão");
+    $("scanText").textContent = !hasGyro && now-scan.since>3000 && !scan.shots.length
+      ? "Sensor de movimento não encontrado. Permita o acesso ao movimento."
+      : "Mire nas bolinhas, sem sair do lugar: "+pct+"%"+(miss.length?" (falta "+miss.join(", ")+")":"");
+    g.fillStyle="#3df5ffcc"; g.strokeStyle="#fff"; g.lineWidth=2;
+    for(const p of scan.left){
+      const s=onScreen(new THREE.Vector3(p.x,p.y,p.z),V); if(!s) continue;
+      g.beginPath(); g.arc(s.x,s.y,9,0,7); g.fill(); g.stroke();
+    }
+    if(!scan.left.length) finishScan();
     return;
   }
   const me=S.players[myId], waiting=Object.values(S.players).some(p=>!p.ready);
   $("scanBox").style.display = waiting ? "block" : "none";
   if(waiting) $("scanText").textContent = me && me.ready ? "Cenário pronto! Esperando os outros jogadores..." : "Enviando...";
-  const f=V.H*1.7*V.z, cx=V.W/2, k=f/PPR, dh=PH*k;
-  const top=V.H/2-dh/2+pitch*Math.PI/180*f, look=(yaw+dragYaw)*Math.PI/180;
-  g.fillStyle="#10141f"; g.fillRect(0,0,V.W,V.H);
-  for(let x=0;x<V.W;x+=6){
-    const a0=look+Math.atan((x-cx)/f), a1=look+Math.atan((x+6-cx)/f);
-    const sx=((a0*PPR)%PW+PW)%PW, sw1=Math.max(1,(a1-a0)*PPR);
-    g.drawImage(pano, Math.min(sx,PW-sw1),0,sw1,PH, x,top,7,dh);
-  }
-  g.fillStyle="rgba(20,30,60,.22)"; g.fillRect(0,0,V.W,V.H);   // clima de jogo
+  const c=world.canvas, r=world.r.getPixelRatio();
+  if(c.width!==Math.floor(V.W*r)||c.height!==Math.floor(V.H*r)) world.r.setSize(V.W,V.H,false);
+  world.r.render(world.scene, worldCam);
 }
 
 function draw(){
