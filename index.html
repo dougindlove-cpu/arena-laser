@@ -811,7 +811,7 @@ function foes(){
   return Object.keys(S.players).filter(id=>id!==myId && S.players[id].hp>0 && !(S.mode==="teams" && me && S.players[id].team===me.team));
 }
 const byColor = c => foes().find(id=>S.players[id].color===c);
-const who = color => foes().length===1 ? foes()[0] : byColor(color()); // vale para uma PESSOA detectada
+const who = color => byColor(color());   // só conta quem veste a cor de um adversário // vale para uma PESSOA detectada
 
 /* ---------- drone: desenhado uma vez por quadro e copiado para cada bot ---------- */
 let drone = null, droneLoading = false;
@@ -1001,7 +1001,7 @@ function findTargets(w){
         if(id && reg) out.push({id, reg, d:Math.hypot(x+bw/2-cx,y+bh/2-cy), dist: bh>V.vh*.6?2:8});
       }
     }
-    if(!out.length){
+    if(!model){
       const s=Math.max(20,r*2), id=byColor(colorAt(cx-s/2,cy-s/2,s,s));
       if(id) out.push({id, d:0, dist:5, reg:"torso"});
     }
