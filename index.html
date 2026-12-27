@@ -612,6 +612,7 @@ function initGun(){
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(50,1,.01,10);
   scene.add(new THREE.AmbientLight(0xffffff,.65));
   const sun = new THREE.DirectionalLight(0xffffff,.45); sun.position.set(-1,2,1); scene.add(sun);
+  const rim = new THREE.DirectionalLight(0x9fc4ff,.45); rim.position.set(2,1,-1); scene.add(rim);
   const geo = new THREE.BufferGeometry();
   [["position","p",3],["uv","u",2],["normal","n",3]].forEach(([a,k,s])=>geo.setAttribute(a,new THREE.Float32BufferAttribute(GUN_MESH[k],s)));
   const tex = new THREE.TextureLoader().load(GUN_TEX);
@@ -649,7 +650,7 @@ function loadArms(){
   new THREE.GLTFLoader().parse(bytes(ARMS_GLB), "", g=>{
     const model=g.scene, K=.02, PIVOT=new THREE.Vector3(.2,-.18,-.56);
     model.traverse(o=>{ if(o.isMesh){ o.frustumCulled=false; if(o.material){ o.material.envMapIntensity=.7; } } });
-    skinTone(model, /^arms$/, .75);
+    skinTone(model, /^arms$/, .75); vivid(model);
     const mixer=new THREE.AnimationMixer(model); mixer.clipAction(g.animations[0]).play(); mixer.setTime(CLIP.idle);
     const holder=new THREE.Group(), pivot=new THREE.Group();
     holder.add(model); holder.scale.setScalar(K); holder.rotation.y=Math.PI;
@@ -675,7 +676,7 @@ function loadMp5(){
   new THREE.GLTFLoader().parse(bytes(MP5_GLB), "", g=>{
     const PIVOT=new THREE.Vector3(.1,-.15,-.35), model=g.scene, holder=new THREE.Group(), pivot=new THREE.Group();
     model.traverse(o=>{ if(o.isMesh){ o.frustumCulled=false; o.material.envMapIntensity=.7; if(/Layered/.test(o.material.name)) blacken(o.material); } });
-    skinTone(model, /BareArm/);
+    skinTone(model, /BareArm/); vivid(model);
     model.position.y=-1.62; holder.add(model); holder.rotation.y=Math.PI;
     holder.position.set(0,0,-.04).sub(PIVOT); pivot.add(holder); pivot.position.copy(PIVOT);
     pivot.scale.setScalar(1.25); // tamanho da arma e dos braços na tela
@@ -695,7 +696,7 @@ function loadAk(){
     const PIVOT=new THREE.Vector3(.1,-.15,-.4), K=.4, EYE=new THREE.Vector3(0,.2,-.04);
     const model=g.scene, holder=new THREE.Group(), pivot=new THREE.Group();
     model.traverse(o=>{ if(o.isMesh){ o.frustumCulled=false; o.material.envMapIntensity=.45; } });
-    skinTone(model, /^TEXTURA$/, .77);
+    skinTone(model, /^TEXTURA$/, .77); vivid(model);
     holder.add(model); holder.scale.setScalar(K); holder.rotation.y=Math.PI;
     holder.position.set(EYE.x*K, -EYE.y*K, EYE.z*K).sub(PIVOT); pivot.add(holder); pivot.position.copy(PIVOT);
     const flash=new THREE.Sprite(gun.flash.material);
@@ -744,6 +745,37 @@ function skinTone(model, names, gain=1){   // gain compensa a luz, que bate dife
     const map=new THREE.CanvasTexture(c);
     ["flipY","wrapS","wrapT","encoding"].forEach(k=>map[k]=t[k]); map.offset.copy(t.offset); map.repeat.copy(t.repeat);
     o.material=new THREE.MeshStandardMaterial({map, roughness:.72, metalness:0, envMapIntensity:.4, side:old.side});
+    o.material.userData.skin=true;
+  });
+}
+// cores mais vivas e brilho nas armas. É feito uma vez só, no carregamento, para não pesar
+function vivid(model){
+  const done=new Map();
+  model.traverse(o=>{
+    const m=o.material;
+    if(!o.isMesh || !m || m.userData.skin || m.userData.vivid) return;
+    m.userData.vivid=true;
+    const t=m.map, im=t&&t.image, dark=m.color.r<.5;   // peça pintada de preto (textura clara)
+    if(im && !dark){
+      if(!done.has(t)){
+        const c=document.createElement("canvas"); c.width=im.width; c.height=im.height;
+        const g=c.getContext("2d"); g.drawImage(im,0,0);
+        const img=g.getImageData(0,0,c.width,c.height), d=img.data;
+        for(let i=0;i<d.length;i+=4){
+          const l=d[i]*.3+d[i+1]*.59+d[i+2]*.11, up=(l-60)*1.25+64;
+          for(let k=0;k<3;k++) d[i+k]=up+(d[i+k]-l)*1.8;   // um pouco mais claro, com contraste e cor mais forte
+        }
+        g.putImageData(img,0,0);
+        const map=new THREE.CanvasTexture(c);
+        ["flipY","wrapS","wrapT","encoding"].forEach(k=>map[k]=t[k]); map.offset.copy(t.offset); map.repeat.copy(t.repeat);
+        done.set(t,map);
+      }
+      m.map=done.get(t);
+    }
+    if(dark) m.color.multiplyScalar(.95);   // continua preta, só ganha brilho
+    if(m.roughness!==undefined) m.roughness*=.65;
+    m.envMapIntensity=dark?.55:.75;
+    m.needsUpdate=true;
   });
 }
 function blacken(m){ m.color.setScalar(.16); m.envMapIntensity=.3; }
@@ -752,7 +784,7 @@ function loadPistol(){
   new THREE.GLTFLoader().parse(bytes(PIST_GLB), "", g=>{
     const PIVOT=new THREE.Vector3(.1,-.15,-.35), model=g.scene, holder=new THREE.Group(), pivot=new THREE.Group();
     model.traverse(o=>{ if(o.isMesh){ o.frustumCulled=false; o.material.envMapIntensity=.7; if(o.material.name==="Material_219") blacken(o.material); } });
-    skinTone(model, /Hand|jacket/);
+    skinTone(model, /Hand|jacket/); vivid(model);
     model.position.set(-.03,-1.58,-.02); holder.add(model); holder.rotation.y=Math.PI;
     holder.position.copy(PIVOT).negate(); pivot.add(holder); pivot.position.copy(PIVOT);
     pivot.scale.setScalar(1.15); // tamanho na tela
