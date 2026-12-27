@@ -135,6 +135,14 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
 #colors button{flex:1;min-width:0;width:auto;height:58px;padding:0 2px;border-radius:12px;border:3px solid transparent;transform:none;clip-path:none;font:700 11px "Rajdhani",system-ui,sans-serif;letter-spacing:0;color:#fff;text-shadow:0 1px 3px #000,0 0 4px #000;animation:none}
 #colors button.sel{border-color:#fff;box-shadow:0 0 14px #fff8}
 #colors button:disabled{opacity:.3}
+#wound,#blood{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#blood img{position:absolute;transform:translate(-50%,-50%);animation:bleed 2.6s ease-out forwards}
+@keyframes bleed{0%{opacity:0;scale:.6}6%{opacity:.95;scale:1}55%{opacity:.8}100%{opacity:0;scale:1.04}}
+#cracks{opacity:0;transition:opacity .3s}
+#pulse{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at center,transparent 40%,rgba(160,0,0,.55) 75%,rgba(90,0,0,.95) 100%)}
+#pulse.beat{animation:thump .6s ease-out}
+#wound.low #pulse{opacity:.45}
+@keyframes thump{0%{opacity:.95}18%{opacity:.6}32%{opacity:.85}100%{opacity:.45}}
 #embers{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:10}
 #mute{position:fixed;right:calc(10px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top));z-index:8;width:auto;padding:6px 12px;font-size:13px;background:#000a;border:1px solid #ff2a2a55}
 @keyframes zoom{from{transform:scale(1)}to{transform:scale(1.07)}}
@@ -179,6 +187,8 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
     <option value="teams">Times</option>
     <option value="surv">Sobrevivência em equipe contra bots</option>
     <option value="scan">Cenário 360° (escaneia o ambiente) contra drones</option>
+    <option value="zombie">Apocalipse zumbi</option>
+    <option value="zscan">Apocalipse zumbi 360° (escaneia o ambiente)</option>
   </select>
   <select id="night">
     <option value="">Dia (câmera normal)</option>
@@ -186,7 +196,7 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
   </select>
   <button class="main" id="start">Começar partida</button>
   <p class="small" id="hint"></p>
-  <p class="small">MP5: “Animated MP5” por JUST (sketchfab.com/teenjust500), CC BY 4.0, adaptada. “Animated Pistol” por JUST, CC BY 4.0, adaptada. “Buster Drone” por LaVADraGoN, CC BY 4.0, adaptado. “AKM FPS Animation” por BURNER (sketchfab.com/Alexander_Ovelar), CC BY 4.0, comprimida.</p>
+  <p class="small">MP5: “Animated MP5” por JUST (sketchfab.com/teenjust500), CC BY 4.0, adaptada. “Animated Pistol” por JUST, CC BY 4.0, adaptada. “Buster Drone” por LaVADraGoN, CC BY 4.0, adaptado. “AKM FPS Animation” por BURNER (sketchfab.com/Alexander_Ovelar), CC BY 4.0, comprimida. Zumbis: “Animated Zombie Characters Walking Dead Loop” por LasquetiSpice (sketchfab.com/LasquetiSpice), CC BY 4.0, comprimido.</p>
 </div></div>
 
 <div id="game">
@@ -194,6 +204,7 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
   <canvas id="hud"></canvas>
   <canvas id="gun" style="pointer-events:none"></canvas>
   <div id="flash"></div>
+  <div id="wound"><div id="pulse"></div><canvas id="cracks"></canvas><div id="blood"></div></div>
   <div id="top"><div><span id="me"></span><div id="hpbar"><div id="hp"></div></div><b id="hpn"></b></div><div id="score" style="text-align:right"></div></div>
   <div id="feed"></div>
   <div id="msg"></div>
@@ -345,8 +356,8 @@ function handle(id, m){
     if(!b) return;
     if(!REGION_DMG.hasOwnProperty(m.reg)) return;
     const d = hitDamage(m); b.hp -= d;
-    emit({from:id, reg:m.reg, dmg:d, kill:b.hp<=0});
-    if(b.hp<=0){ S.bots.splice(S.bots.indexOf(b),1); p.k++; emit({text:p.name+" destruiu um bot"}); }
+    emit({from:id, reg:m.reg, dmg:d, kill:b.hp<=0, bot:b.id});
+    if(b.hp<=0){ S.bots.splice(S.bots.indexOf(b),1); p.k++; emit({text:p.name+(S.zombie?" abateu um zumbi":" destruiu um bot")}); }
     sync();
   }
 }
@@ -364,12 +375,12 @@ function damage(id, dmg, by, how, from, reg){
   if(q.hp===0){
     q.d++; q.down = 5;
     if(by) by.k++;
-    emit({text: (by?by.name:"Um bot") + " eliminou " + q.name + (how?" ("+how+")":"")});
+    emit({text: (by?by.name:S.zombie?"Um zumbi":"Um bot") + " eliminou " + q.name + (how?" ("+how+")":"")});
   }
 }
 
 function startMatch(){
-  S.scan = $("mode").value==="scan"; S.mode = S.scan ? "surv" : $("mode").value; Object.values(S.players).forEach(p=>{ p.ready=false; p.loaded=false; }); S.night = !!$("night").value; S.phase = "play"; S.time = MATCH_S; S.wave = 0; S.waited = 0; S.bots = []; S.result = ""; S.match++;
+  const mv=$("mode").value; S.zombie = mv==="zombie"||mv==="zscan"; S.scan = mv==="scan"||mv==="zscan"; S.mode = S.scan||S.zombie ? "surv" : mv; Object.values(S.players).forEach(p=>{ p.ready=false; p.loaded=false; }); S.night = !!$("night").value; S.phase = "play"; S.time = MATCH_S; S.wave = 0; S.waited = 0; S.bots = []; S.result = ""; S.match++;
   delete S.players.alvo;
   if(S.mode==="treino") S.players.alvo = {name:"Alvo", color:4, team:1, k:0, d:0};
   Object.values(S.players).forEach(p=>Object.assign(p,{hp:100,k:0,d:0,down:0,shield:3,kits:KITS}));
@@ -396,11 +407,23 @@ function tick(){
       S.wave++;
       ps.forEach(([id,p])=>Object.assign(p,{hp:100,shield:3,kits:KITS}));
       const total = 2 + S.wave + ps.length;
-      for(let i=0;i<total;i++) S.bots.push({id:"b"+(botSeq++), yaw:Math.random()*360, dist:8+Math.random()*6+i, hp:30+S.wave*10, cd:2});
+      const hp=30+S.wave*10;
+      for(let i=0;i<Math.min(S.zombie?12:99,total);i++) S.bots.push(S.zombie
+        ? {id:"b"+(botSeq++), yaw:Math.random()*360, dist:6+Math.random()*4+i*.9, hp, max:hp, cd:.5, type:botSeq%4}
+        : {id:"b"+(botSeq++), yaw:Math.random()*360, dist:8+Math.random()*6+i, hp, cd:2});
+      if(S.zombie && S.wave%5===0){ S.bots.push({id:"b"+(botSeq++), yaw:Math.random()*360, dist:13, hp:hp*6, max:hp*6, cd:.5, type:2, boss:true}); emit({text:"O CHEFÃO está chegando!"}); }
       emit({text:"Onda "+S.wave+" chegando!"});
     }
     const alive = ps.filter(([id,p])=>p.hp>0);
-    S.bots.forEach(b=>{
+    if(S.zombie) S.bots.forEach(b=>{   // zumbis andam até você e atacam de perto
+      if(b.dist>1.6) b.dist = Math.max(1.6, b.dist - dt*(.38+S.wave*.035)*(b.boss?.7:1));
+      if(b.dist>1.75 || !alive.length || (b.cd-=dt)>0) return;
+      b.cd = 1.8;
+      const [id] = alive[Math.random()*alive.length|0];
+      emit({zatk:b.id});
+      incoming.push({left:.35, id, dmg:(6+Math.ceil(S.wave/2))*(b.boss?2:1), match:S.match, bot:b.id});
+    });
+    else S.bots.forEach(b=>{
       if(b.dist>2.5) b.dist = Math.max(2.5, b.dist - dt*(.5+S.wave*.08));
       if(b.dist>DRONE_RANGE || !alive.length) return;
       if(b.cd===2) b.cd = 1.5+Math.random()*4;       // cada drone começa num momento diferente
@@ -412,7 +435,7 @@ function tick(){
       if(hit) incoming.push({left:BULLET_S, id, dmg:3+Math.ceil(S.wave/2), match:S.match});
     });
     incoming = incoming.filter(s=>{
-      if(s.match!==S.match) return false;
+      if(s.match!==S.match || (s.bot && !S.bots.some(b=>b.id===s.bot))) return false;
       if((s.left-=dt)>0) return true;
       const p=S.players[s.id];
       if(p && p.hp>0 && p.shield<=0){ damage(s.id, s.dmg, null); sync(); }
@@ -443,7 +466,7 @@ function apply(s){
   S = s;
   if(s.phase==="lobby"){ endLoading(true); if(playing) stopGame(); renderLobby(); show("lobby"); return; }
   if(!playing) camReady = startGame();
-  if(matchId!==s.match){ matchId = s.match; ammo = WEAPONS.map(w=>w.mag); busy.fill(0); reloading.fill(false); dragYaw = 0; select(2); startLoading(); }
+  if(matchId!==s.match){ matchId = s.match; ammo = WEAPONS.map(w=>w.mag); busy.fill(0); reloading.fill(false); dragYaw = 0; select(2); clearWounds(); startLoading(); }
   trackBots();
   music();
   scanCheck();
@@ -506,10 +529,11 @@ function renderHud(){
   $("hp").style.width = p.hp+"%";
   $("hp").style.background = p.hp>50 ? "#3ee06b" : p.hp>25 ? "#ffd400" : "#ff3040";
   $("hpn").textContent = p.hp+" de vida";
+  wounds(p.hp);
   // o kit de cura é usado sozinho quando a vida fica baixa
   if(S.phase==="play" && p.hp>0 && p.hp<=40 && p.kits>0 && performance.now()>healAt){ healAt=performance.now()+1500; send({t:"heal"}); event({text:"Kit de cura usado"}); }
   const clock = Math.floor(S.time/60)+":"+String(Math.floor(S.time%60)).padStart(2,"0");
-  $("score").textContent = S.mode==="surv" ? "Onda "+S.wave+" · Bots "+S.bots.length+" · Abates "+p.k
+  $("score").textContent = S.mode==="surv" ? "Onda "+S.wave+(S.zombie?" · Zumbis ":" · Bots ")+S.bots.length+" · Abates "+p.k
     : S.mode==="treino" ? "Treino · Eliminações "+p.k
     : S.mode==="teams" ? clock+" · A "+teamScore()[0]+" x "+teamScore()[1]+" B" : clock+" · Abates "+p.k+"/"+FFA_GOAL;
   let msg = "";
@@ -521,15 +545,97 @@ function renderHud(){
 
 function event(e){
   if(e.bullet){ droneShot(e.bullet); return; }
+  if(e.zatk){ zombieAttack(e.zatk); return; }
+  if(e.bot && S && S.zombie) zombieHit(e.bot, e.reg);
   if(e.from===myId && e.blocked) hitFx("PROTEGIDO, espere","");
   else if(e.from===myId){
     markUntil=performance.now()+200; beep(e.reg==="head"?2200:1600,.08,"sine");
     hitFx(e.kill ? "ELIMINADO" : "+"+e.dmg, e.reg==="head"?"head":"");
   } else if(e.to===myId && e.dmg) hitFx("-"+e.dmg, "hurt");
-  if(e.to===myId){ $("flash").classList.add("on"); clearTimeout(hurtTimer); hurtTimer=setTimeout(()=>$("flash").classList.remove("on"),120); navigator.vibrate && navigator.vibrate(150); hurtSound(); }
+  if(e.to===myId){ $("flash").classList.add("on"); clearTimeout(hurtTimer); hurtTimer=setTimeout(()=>$("flash").classList.remove("on"),120); navigator.vibrate && navigator.vibrate(150); hurtSound(); bloodHit(e.dmg||5); }
   if(e.text){ const d=document.createElement("div"); d.textContent=e.text; $("feed").append(d); setTimeout(()=>d.remove(),3500); }
 }
 
+/* ---------- ferimentos: sangue, rachaduras e coração ---------- */
+const LOW_HP=40;
+let splats=null, heartTimer=null, heartHp=100, crackN=0;
+function makeSplat(){
+  const c=document.createElement("canvas"); c.width=c.height=256;
+  const g=c.getContext("2d");
+  const blob=(x,y,r,a)=>{   // mancha de borda irregular
+    g.fillStyle="rgba("+(95+Math.random()*55|0)+",0,4,"+a+")"; g.beginPath();
+    for(let i=0;i<=18;i++){ const t=i/18*6.283, k=r*(.65+Math.random()*.6); i ? g.lineTo(x+Math.cos(t)*k,y+Math.sin(t)*k) : g.moveTo(x+k,y); }
+    g.fill();
+  };
+  for(let i=0;i<7;i++) blob(128+(Math.random()-.5)*50, 128+(Math.random()-.5)*50, 18+Math.random()*22, .7);
+  for(let i=0;i<22;i++){   // respingos alongados, saindo do centro
+    const a=Math.random()*7, d=35+Math.random()*80, r=2+Math.random()*7;
+    g.save(); g.translate(128+Math.cos(a)*d,128+Math.sin(a)*d); g.rotate(a); g.scale(1.6+Math.random()*1.4,.7); blob(0,0,r,.85); g.restore();
+  }
+  for(let i=0;i<60;i++){ const a=Math.random()*7, d=30+Math.random()*95; blob(128+Math.cos(a)*d,128+Math.sin(a)*d,.6+Math.random()*2.6,.85); }
+  return c.toDataURL();
+}
+function bloodHit(dmg){
+  splats = splats || [0,1,2,3].map(makeSplat);
+  const box=$("blood"), W=box.clientWidth, H=box.clientHeight;
+  for(let n=0;n<(dmg>=15?3:1);n++){
+    const im=new Image(), side=Math.random()*3|0, size=H*(dmg>=15?.55:.35)*(.85+Math.random()*.4);
+    im.src=splats[Math.random()*4|0];
+    // perto das bordas, para não tapar a visão
+    const x = side===0 ? Math.random()*W*.18 : side===1 ? W*(.82+Math.random()*.18) : Math.random()*W;
+    const y = side===2 ? Math.random()*H*.18 : H*(.15+Math.random()*.7);
+    Object.assign(im.style,{left:x+"px",top:y+"px",width:size+"px",height:size+"px",rotate:(Math.random()*50-25)+"deg"});
+    box.append(im); setTimeout(()=>im.remove(),2700);
+  }
+  while(box.children.length>8) box.firstChild.remove();
+}
+function drawCracks(n){   // vidro trincado saindo dos cantos
+  const c=$("cracks"), W=c.width=c.clientWidth, H=c.height=c.clientHeight, g=c.getContext("2d");
+  const spots=[[.07,.16],[.95,.8],[.9,.06]];
+  const line=(pts,w,alpha)=>{ for(const [col,off,lw] of [["rgba(0,0,0,"+alpha*.6+")",1.2,w+.6],["rgba(230,240,250,"+alpha+")",0,w]]){ g.strokeStyle=col; g.lineWidth=lw; g.beginPath(); pts.forEach(([x,y],k)=>k?g.lineTo(x+off,y+off):g.moveTo(x+off,y+off)); g.stroke(); } };
+  const walk=(x,y,a,steps,len,w)=>{
+    for(let k=0;k<steps;k++){
+      a+=(Math.random()-.5)*.75; const s=H*len*(.4+Math.random()), nx=x+Math.cos(a)*s, ny=y+Math.sin(a)*s;
+      line([[x,y],[nx,ny]], Math.max(.35,w*(1-k/steps)), .8*(1-k/(steps+2)));
+      if(w>1 && Math.random()<.3) walk(nx,ny,a+(Math.random()<.5?-1:1)*(.5+Math.random()*.6),2,len*.7,w*.6);   // ramificação
+      x=nx; y=ny;
+    }
+  };
+  for(let i=0;i<n;i++){
+    const cx=W*spots[i][0], cy=H*spots[i][1], start=Math.atan2(H/2-cy,W/2-cx), tips=[];
+    for(let r=0;r<9;r++){
+      const a=r<6 ? start+(Math.random()-.5)*2.4 : Math.random()*7;
+      walk(cx,cy,a,3+Math.random()*(r<6?5:2)|0,.07,r<3?2.2:1.3);
+      tips.push(a);
+    }
+    tips.sort((a,b)=>a-b);
+    for(const R of [.045,.1]) tips.forEach((a,k)=>{ const b=tips[(k+1)%tips.length]; if(Math.random()<.55) line([[cx+Math.cos(a)*H*R,cy+Math.sin(a)*H*R],[cx+Math.cos(b)*H*R*(.7+Math.random()*.6),cy+Math.sin(b)*H*R*(.7+Math.random()*.6)]],.7,.6); });
+    g.fillStyle="rgba(235,245,255,.55)"; g.beginPath(); g.arc(cx,cy,3.5,0,7); g.fill();
+  }
+}
+function heartbeat(){
+  if(!playing || !S || S.phase!=="play" || heartHp<=0 || heartHp>LOW_HP){ heartTimer=null; return; }
+  const p=$("pulse"); p.classList.remove("beat"); void p.offsetWidth; p.classList.add("beat");
+  if(audio) [[0,1],[.17,.7]].forEach(([when,v])=>{   // tum-tum
+    const o=audio.createOscillator(), g=audio.createGain(), t=audio.currentTime+when;
+    o.type="triangle"; o.frequency.setValueAtTime(130,t); o.frequency.exponentialRampToValueAtTime(45,t+.14);
+    g.gain.setValueAtTime(.001,t); g.gain.exponentialRampToValueAtTime(.85*v,t+.015); g.gain.exponentialRampToValueAtTime(.001,t+.17);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t+.2);
+  });
+  heartTimer=setTimeout(heartbeat, 480+heartHp*13);   // quanto menos vida, mais rápido
+}
+function wounds(hp){
+  heartHp=hp;
+  const low = playing && S.phase==="play" && hp>0 && hp<=LOW_HP;
+  $("wound").classList.toggle("low", low);
+  const n = !low ? 0 : hp<=12 ? 3 : hp<=25 ? 2 : 1;
+  if(n!==crackN){ crackN=n; if(n) drawCracks(n); $("cracks").style.opacity=n?1:0; }
+  if(low && !heartTimer) heartbeat();
+}
+function clearWounds(){
+  clearTimeout(heartTimer); heartTimer=null; crackN=0; heartHp=100;
+  $("wound").classList.remove("low"); $("cracks").style.opacity=0; $("blood").textContent="";
+}
 function beep(f, dur, type="square"){
   if(!audio) return;
   const o=audio.createOscillator(), g=audio.createGain(), t=audio.currentTime;
@@ -955,7 +1061,7 @@ async function startGame(){
   loadModel();
 }
 function stopGame(){
-  endLoading(true);
+  endLoading(true); clearWounds();
   playing = false; music(); stream && stream.getTracks().forEach(t=>t.stop()); stream = null; wake && wake.release().catch(()=>{});
 }
 
@@ -1100,9 +1206,9 @@ function playBoom(vol){
 }
 const rnd = (a,b)=>a+Math.random()*(b-a);
 function trackBots(){
-  loadBoom();   // drone que sumiu entre duas atualizações foi destruído
-  if(botMatch===S.match) lastBots.filter(o=>!S.bots.some(b=>b.id===o.id)).forEach(explode);
-  else { booms = []; bolts = []; }
+  if(!S.zombie) loadBoom();   // drone que sumiu entre duas atualizações foi destruído
+  if(botMatch===S.match) lastBots.filter(o=>!S.bots.some(b=>b.id===o.id)).forEach(S.zombie ? zombieDie : explode);
+  else { booms = []; bolts = []; corpses = []; puffs = []; lunge = {}; }
   botMatch = S.match; lastBots = S.bots.map(b=>({...b}));
 }
 function explode(b){
@@ -1213,7 +1319,15 @@ function music(){
 
 function findTargets(w){
   const V=view(), out=[];
-  if(S.mode==="surv"){
+  if(S.mode==="surv" && S.zombie){
+    for(const b of S.bots){
+      const z=zbox(b,V,performance.now()); if(z.off) continue;
+      const cx=V.W/2, cy=V.H/2, miss=Math.hypot(Math.max(0,Math.abs(cx-z.x)-z.w/2), Math.max(0,z.top-cy,cy-z.feet));
+      if(miss>w.radius) continue;
+      const reg = w.area ? "torso" : zone((cx-(z.x-z.w/2))/z.w, (cy-z.top)/z.h) || "arm";
+      out.push({id:b.id, d:z.d+(miss?100:0), dist:b.dist, bot:true, reg});   // o da frente leva o tiro
+    }
+  } else if(S.mode==="surv"){
     for(const b of S.bots){
       const s=botScreen(b,V); if(s.off) continue;
       const d=Math.hypot(Math.max(0,Math.abs(s.x-V.W/2)-s.size*.35), Math.max(0,Math.abs(s.y-V.H/2)-s.size*.5));
@@ -1285,6 +1399,131 @@ function select(i){
 let flashUntil=0, markUntil=0;
 /* ---------- modo noturno: escurece a câmera e abre o facho da lanterna ---------- */
 let beam = null;
+/* ---------- apocalipse zumbi ---------- */
+// modelo: "Animated Zombie Characters Walking Dead Loop" por LasquetiSpice (sketchfab.com/LasquetiSpice), CC BY 4.0, comprimido
+// Para não pesar, o 3D é "fotografado" uma vez (32 quadros de cada um dos 4 zumbis) e o jogo só desenha as fotos.
+const Z_FRAMES=32, Z_W=200, Z_H=400, Z_EYE=1.38, Z_TALL=1.75;
+let zsheet=null, zloading=false, zfail=false, corpses=[], puffs=[], lunge={}, nextGroan=0;
+function loadZombies(){
+  if(zsheet||zloading) return;
+  zloading=true; zfail=false;
+  const fail=()=>{ zloading=false; zfail=true; event({text:"Falta o arquivo zumbi.glb junto do index.html."}); };
+  if(!window.THREE || !THREE.GLTFLoader) return fail();
+  new THREE.GLTFLoader().load("zumbi.glb", gl=>{
+    const r=new THREE.WebGLRenderer({alpha:true, antialias:true}); r.setSize(Z_W,Z_H,false); r.outputEncoding=THREE.sRGBEncoding;
+    const scene=new THREE.Scene(), model=gl.scene;
+    scene.add(model, new THREE.HemisphereLight(0xdfe8ff,0x554433,1.35));
+    const sun=new THREE.DirectionalLight(0xffffff,.9); sun.position.set(1,2,3); scene.add(sun);
+    const cam=new THREE.OrthographicCamera(-.375,.375,.75,-.75,.1,30);
+    const root=model.getObjectByName("GLTF_SceneRootNode"), chars=root.children.slice();
+    const mixer=new THREE.AnimationMixer(model), dur=gl.animations[0].duration; mixer.clipAction(gl.animations[0]).play();
+    model.traverse(o=>o.frustumCulled=false);
+    const sheet=chars.map(()=>[]), hip=new THREE.Vector3(); let i=0, f=0;
+    const step=()=>{
+      for(let n=0;n<4 && i<chars.length;n++){
+        chars.forEach((c,k)=>c.visible=k===i);
+        mixer.setTime(f/Z_FRAMES*dur); scene.updateMatrixWorld(true);
+        let h=null; chars[i].traverse(o=>{ if(!h && /^Hips/.test(o.name)) h=o; });
+        h.getWorldPosition(hip);
+        cam.position.set(hip.x,.75,hip.z+6); r.render(scene,cam);   // a câmera segue o quadril: o zumbi anda no lugar
+        const c=document.createElement("canvas"); c.width=Z_W; c.height=Z_H; c.getContext("2d").drawImage(r.domElement,0,0);
+        sheet[i].push(c);
+        if(++f===Z_FRAMES){ f=0; i++; }
+      }
+      if(i<chars.length) return setTimeout(step,0);
+      zsheet=sheet; zloading=false; r.dispose(); r.forceContextLoss();
+    };
+    step();
+  }, undefined, fail);
+}
+// posição do zumbi na tela
+function zbox(b,V,now){
+  const s=botScreen(b,V);
+  if(s.off) return {off:true, rel:s.rel};
+  let d=seen[b.id]||b.dist;
+  const t=(now-(lunge[b.id]||-1e9))/600;
+  if(t<1) d*=1-.32*Math.sin(Math.PI*t);   // bote para cima de você
+  const f=V.H*1.1*V.z, size=b.boss?1.6:1, feet=s.y+Z_EYE*f/d, h=Z_TALL*size*f/d;
+  return {x:s.x, rel:s.rel, d, f, size, feet, top:feet-h, h, w:.72*size*f/d, sh:1.944*size*f/d};
+}
+const zframe = (b,now) => zsheet[b.type%zsheet.length][((now/(b.boss?190:138)+parseInt(b.id.slice(1),10)*7)|0)%Z_FRAMES];
+function drawZombies(g,V,now){
+  let left=0, right=0;
+  corpses=corpses.filter(c=>now-c.t0<1700);
+  const list=[...S.bots.map(b=>({b})), ...corpses.map(c=>({b:c.b, c}))].sort((a,z)=>z.b.dist-a.b.dist);
+  for(const {b,c} of list){
+    const z=zbox(b,V,now);
+    if(z.off){ if(!c) z.rel<0?left++:right++; continue; }
+    const sw=z.sh*.5;
+    g.save(); g.translate(z.x,z.feet);
+    // sombra no chão (vira poça de sangue quando morre)
+    const t=c ? (now-c.t0)/1000 : 0;
+    g.fillStyle=c ? "rgba(90,0,0,"+Math.max(0,.6-t*.2)+")" : "#0005";
+    g.beginPath(); g.ellipse(0,0,sw*(c?.25+Math.min(.25,t*.3):.22),sw*.07,0,0,7); g.fill();
+    if(c){   // morte: cai para trás e some
+      const k=Math.min(1,t/.55), e=k*k;
+      g.globalAlpha=Math.max(0,Math.min(1,(1.7-t)/.6));
+      g.rotate(c.side*e*.55); g.scale(1,1-e*.78);
+    }
+    if(zsheet) g.drawImage(c?c.img:zframe(b,now), -sw/2, -z.sh, sw, z.sh);
+    else { g.fillStyle="#5a7a4a"; g.fillRect(-z.w/2,-z.h,z.w,z.h); }
+    g.restore();
+    if(!c){
+      const bw=Math.max(34,z.w*.7), y=Math.max(64,z.top-10);
+      g.fillStyle="#000a"; g.fillRect(z.x-bw/2-1,y-1,bw+2,b.boss?9:7);
+      g.fillStyle=b.boss?"#ff8a00":"#ff3040"; g.fillRect(z.x-bw/2,y,bw*Math.max(0,b.hp/b.max),b.boss?7:5);
+      if(b.boss){ g.fillStyle="#ffb04a"; g.font="bold 13px system-ui"; g.textAlign="center"; g.fillText("CHEFÃO",z.x,y-4); g.textAlign="start"; }
+    }
+  }
+  // sangue no ponto do acerto
+  puffs=puffs.filter(p=>now-p.t0<420);
+  for(const p of puffs){
+    const b=S.bots.find(b=>b.id===p.id) || (corpses.find(c=>c.b.id===p.id)||{}).b; if(!b) continue;
+    const z=zbox(b,V,now); if(z.off) continue;
+    const t=(now-p.t0)/420, y=z.top+z.h*p.v;
+    for(const q of p.dots){
+      g.fillStyle="rgba(150,0,8,"+(1-t)+")"; g.beginPath();
+      g.arc(z.x+Math.cos(q.a)*q.s*t*z.h*.22, y+Math.sin(q.a)*q.s*t*z.h*.22+t*t*z.h*.12, Math.max(1,z.h*q.r*(1-t*.5)),0,7); g.fill();
+    }
+  }
+  if(now>nextGroan && S.bots.length && S.phase==="play"){
+    const b=S.bots[Math.random()*S.bots.length|0];
+    zvoice("groan", Math.max(.15,Math.min(1,3/b.dist)), b); nextGroan=now+1300+Math.random()*2200;
+  }
+  return [left,right];
+}
+function zombieHit(id,reg){
+  if(!S.bots.some(b=>b.id===id) && !corpses.some(c=>c.b.id===id)) return;
+  const v={head:.1, torso:.35, arm:.3, leg:.75}[reg]||.35;
+  puffs.push({id, v, t0:performance.now(), dots:Array.from({length:reg==="head"?18:10},()=>({a:Math.random()*7, s:.3+Math.random(), r:.006+Math.random()*.016}))});
+}
+function zombieDie(b){
+  const now=performance.now();
+  corpses.push({b:{...b, dist:seen[b.id]||b.dist}, t0:now, side:Math.random()<.5?-1:1, img:zsheet?zframe(b,now):null});
+  zvoice("die", Math.max(.3,Math.min(1,4/b.dist)), b);
+}
+function zombieAttack(id){
+  const b=S.bots.find(b=>b.id===id); if(!b) return;
+  lunge[id]=performance.now(); zvoice("attack",1,b);
+}
+// gemidos sintetizados, do lado em que o zumbi está
+function zvoice(kind, vol, b){
+  if(!audio || !b) return;
+  const t=audio.currentTime, len=kind==="attack"?.55:kind==="die"?.9:1.2;
+  const base=(b.boss?48:70)+(parseInt(b.id.slice(1),10)*13)%55;
+  const o=audio.createOscillator(), lfo=audio.createOscillator(), depth=audio.createGain(), filt=audio.createBiquadFilter(), g=audio.createGain();
+  o.type="sawtooth";
+  o.frequency.setValueAtTime(base*(kind==="attack"?1.9:kind==="die"?1.6:1),t);
+  o.frequency.exponentialRampToValueAtTime(base*(kind==="die"?.55:kind==="attack"?1.2:1.25),t+len);
+  lfo.frequency.value=kind==="attack"?34:17; depth.gain.value=base*.22; lfo.connect(depth).connect(o.frequency);
+  filt.type="bandpass"; filt.Q.value=1.6; filt.frequency.setValueAtTime(kind==="attack"?1100:500,t); filt.frequency.linearRampToValueAtTime(kind==="die"?250:850,t+len);
+  g.gain.setValueAtTime(.001,t); g.gain.exponentialRampToValueAtTime(.55*vol,t+len*.18); g.gain.exponentialRampToValueAtTime(.001,t+len);
+  let out=g;
+  if(audio.createStereoPanner){ const p=audio.createStereoPanner(), rel=((b.yaw-(yaw+dragYaw)+540)%360+360)%360-180; p.pan.value=Math.sin(rel*Math.PI/180)*.85; g.connect(p); out=p; }
+  o.connect(filt).connect(g); out.connect(audio.destination);
+  o.start(t); lfo.start(t); o.stop(t+len); lfo.stop(t+len);
+}
+
 function drawNight(g,V,now){
   const lit = now<flashUntil;   // o clarão do tiro ilumina o ambiente
   // a lanterna está na arma: o facho acompanha o movimento dela
@@ -1407,7 +1646,7 @@ function scanBot(b,V){
   const look=new THREE.Vector3(0,0,-1).applyQuaternion(worldCam.quaternion);
   const rel=((b.yaw-Math.atan2(look.x,-look.z)/RAD+540)%360+360)%360-180;
   const p=onScreen(dir,V);
-  if(!p || p.x<-60 || p.x>V.W+60 || p.y<-120 || p.y>V.H+120) return {rel, off:true};
+  if(!p || p.x<-60 || p.x>V.W+60 || p.y<-(S.zombie?V.H:120) || p.y>V.H+(S.zombie?V.H:120)) return {rel, off:true};
   const d = seen[b.id] = seen[b.id]===undefined ? b.dist : seen[b.id]+(b.dist-seen[b.id])*.04;
   return {rel, x:p.x, y:p.y, size:V.H*1.1*V.z/Math.max(2,d)};
 }
@@ -1452,7 +1691,13 @@ function draw(){
   g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,V.W,V.H);
   drawScenery(g,V);
   const cx=V.W/2, cy=V.H/2, now=performance.now();
-  if(S && S.mode==="surv"){
+  if(S && S.mode==="surv" && S.zombie){
+    const [left,right]=drawZombies(g,V,now);
+    if(S.night) drawNight(g,V,now);
+    g.fillStyle="#ffdd33"; g.font="bold 22px system-ui";
+    if(left) g.fillText("◀ "+left, 10, cy);
+    if(right) g.fillText(right+" ▶", V.W-60, cy);
+  } else if(S && S.mode==="surv"){
     const max = 30+S.wave*10, sprite=renderDrone(now); let left=0, right=0;
     [...S.bots].sort((a,b)=>b.dist-a.dist).forEach(b=>{
       const s=botScreen(b,V);
@@ -1550,6 +1795,7 @@ const LOAD_IMGS=['/9j//gAQTGF2YzYwLjMxLjEwMgD/2wBDAAgICAkICQsLCwsLCw0MDQ0NDQ0NDQ
 const LOAD_BARS=[[298/1672,862/941,1376/1672,881/941],[261/1672,858/941,1410/1672,882/941],[261/1672,858/941,1411/1672,882/941]];
 const LOAD_MS=15000, LOAD_MAX=30000;
 const TIPS_DRONE=["Mire bem: acertar o ponto certo causa mais dano.","Os drones vêm de todos os lados. Siga as setas amarelas.","O kit de cura é usado sozinho quando a vida fica baixa.","Recarregue antes que a próxima onda chegue.","Aumente o volume para ouvir os tiros dos drones."];
+const TIPS_ZOMBIE=["Tiro na cabeça derruba o zumbi bem mais rápido.","Não deixe chegarem perto: de perto eles atacam.","Ouça os gemidos e siga as setas amarelas.","A cada 5 ondas vem um chefão.","Recarregue enquanto eles ainda estão longe."];
 const TIPS_PVP=["Tiro na cabeça tira muito mais vida.","Cada jogador deve usar a camiseta da sua cor.","O kit de cura é usado sozinho quando a vida fica baixa.","Recarregue protegido, fora da vista do inimigo.","Olhe por onde anda: não corra olhando só para a tela."];
 let loading=null, camReady=null;
 function placeLoad(i){
@@ -1564,7 +1810,8 @@ function placeLoad(i){
 function startLoading(){
   endLoading(true);
   const el=$("load"), imgs=el.querySelectorAll("img"), scan=S.scan;
-  const tips=(S.mode==="surv"?TIPS_DRONE:TIPS_PVP).slice().sort(()=>Math.random()-.5);
+  if(S.zombie) loadZombies();
+  const tips=(S.zombie?TIPS_ZOMBIE:S.mode==="surv"?TIPS_DRONE:TIPS_PVP).slice().sort(()=>Math.random()-.5);
   if(scan) tips.unshift("No cenário 360°, escaneie sem sair do lugar: paredes, teto e chão.");
   imgs.forEach((im,i)=>{ if(!im.src) im.src="data:image/jpeg;base64,"+LOAD_IMGS[i]; im.className=i?"":"on"; });
   el.className="on";
@@ -1573,7 +1820,7 @@ function startLoading(){
   const step=()=>{
     if(loading!==job) return;
     const t=performance.now()-job.start;
-    const ready = t>LOAD_MAX || (job.cam && (S.mode==="surv" || S.mode==="treino" || !!model || modelFailed));
+    const ready = t>LOAD_MAX || (job.cam && (S.mode==="surv" || S.mode==="treino" || !!model || modelFailed) && (!S.zombie || !!zsheet || zfail));
     const f = Math.min(t/LOAD_MS, ready?1:.95), i=Math.min(2, Math.floor(t/(LOAD_MS/3)));
     if(i!==job.shown){ job.shown=i; imgs.forEach((im,n)=>im.className=n===i?"on":""); $("tip").lastChild.textContent=tips[i]; }
     placeLoad(i);
