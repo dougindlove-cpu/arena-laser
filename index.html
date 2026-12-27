@@ -409,15 +409,16 @@ function tick(){
       const total = 2 + S.wave + ps.length;
       const hp=30+S.wave*10;
       for(let i=0;i<Math.min(S.zombie?12:99,total);i++) S.bots.push(S.zombie
-        ? {id:"b"+(botSeq++), yaw:Math.random()*360, dist:6+Math.random()*4+i*.9, hp, max:hp, cd:.5, type:botSeq%4}
+        ? (run=>({id:"b"+(botSeq++), yaw:Math.random()*360, dist:6+Math.random()*4+i*.9, hp:Math.round(hp*(run?.7:1)), max:Math.round(hp*(run?.7:1)), cd:.5, type:botSeq%4, run}))(Math.random()<.22)
         : {id:"b"+(botSeq++), yaw:Math.random()*360, dist:8+Math.random()*6+i, hp, cd:2});
-      if(S.zombie && S.wave%5===0){ S.bots.push({id:"b"+(botSeq++), yaw:Math.random()*360, dist:13, hp:hp*6, max:hp*6, cd:.5, type:2, boss:true}); emit({text:"O CHEFÃO está chegando!"}); }
+      if(S.zombie && S.wave%3===0){ S.bots.push({id:"b"+(botSeq++), yaw:Math.random()*360, dist:13, hp:hp*6, max:hp*6, cd:.5, type:2, boss:true}); emit({text:"O CHEFÃO está chegando!"}); }
       emit({text:"Onda "+S.wave+" chegando!"});
     }
     const alive = ps.filter(([id,p])=>p.hp>0);
     if(S.zombie) S.bots.forEach(b=>{   // zumbis andam até você e atacam de perto
-      if(b.dist>1.6) b.dist = Math.max(1.6, b.dist - dt*(.38+S.wave*.035)*(b.boss?.7:1));
-      if(b.dist>1.75 || !alive.length || (b.cd-=dt)>0) return;
+      const near=b.boss?2.6:1.6;   // o chefão é maior e ataca de um pouco mais longe
+      if(b.dist>near) b.dist = Math.max(near, b.dist - dt*(.38+S.wave*.035)*(b.boss?.7:b.run?1.9:1));
+      if(b.dist>near+.15 || !alive.length || (b.cd-=dt)>0) return;
       b.cd = 1.8;
       const [id] = alive[Math.random()*alive.length|0];
       emit({zatk:b.id});
@@ -1208,7 +1209,9 @@ const rnd = (a,b)=>a+Math.random()*(b-a);
 function trackBots(){
   if(!S.zombie) loadBoom();   // drone que sumiu entre duas atualizações foi destruído
   if(botMatch===S.match) lastBots.filter(o=>!S.bots.some(b=>b.id===o.id)).forEach(S.zombie ? zombieDie : explode);
-  else { booms = []; bolts = []; corpses = []; puffs = []; lunge = {}; }
+  else { booms = []; bolts = []; corpses = []; puffs = []; lunge = {}; born = {}; hurt = {}; screamed = {}; lastBots = []; }
+  if(S.zombie) S.bots.filter(b=>b.boss && !lastBots.some(o=>o.id===b.id)).forEach(b=>{ zvoice("roar",1,b); quake(1400,18); });
+  if(S.zombie) S.bots.forEach(b=>{ if(!born[b.id]) born[b.id]=performance.now(); });
   botMatch = S.match; lastBots = S.bots.map(b=>({...b}));
 }
 function explode(b){
@@ -1422,7 +1425,8 @@ function loadZombies(){
       o.frustumCulled=false;
       if(o.isMesh && o.material.map) o.material.map.anisotropy=4;
     });
-    const hips=chars.map(c=>{ let h=null; c.traverse(o=>{ if(!h && /^Hips/.test(o.name)) h=o; }); return h; });
+    const bone=re=>chars.map(c=>{ let h=null; c.traverse(o=>{ if(!h && re.test(o.name)) h=o; }); return h; });
+    const hips=bone(/^Hips/), heads=bone(/^Head_\d/), tops=bone(/^HeadTop/), head=new THREE.Vector3(), top=new THREE.Vector3();
     const hip=new THREE.Vector3();
     // desenha o zumbi i no instante t (segundos da animação)
     const pose=(i,t)=>{
@@ -1430,6 +1434,10 @@ function loadZombies(){
       mixer.setTime(t%dur); scene.updateMatrixWorld(true);
       hips[i].getWorldPosition(hip);
       cam.position.set(hip.x,.75,hip.z+6); r.render(scene,cam);   // a câmera segue o quadril: o zumbi anda no lugar
+      if(!heads[i]) return null;
+      heads[i].getWorldPosition(head); tops[i] ? tops[i].getWorldPosition(top) : top.copy(head).setY(head.y+.18);
+      head.lerp(top,.09);
+      return {x:head.x-hip.x, y:head.y, gap:Math.max(.02,head.distanceTo(top)*.28)};   // posição dos olhos
     };
     const sheet=chars.map(()=>[]); let i=0, f=0;
     const step=()=>{
@@ -1446,6 +1454,27 @@ function loadZombies(){
     step();
   }, undefined, fail);
 }
+// animações aleatórias: grito, tropeção e desvio para o lado, além do balanço de cada passo
+let born={}, hurt={}, screamed={};
+const zrand = (a,b) => { const x=Math.sin(a*127.1+b*311.7)*43758.5453; return x-Math.floor(x); };
+function zact(b,now){
+  const n=parseInt(b.id.slice(1),10), P=b.boss?3200:3800, when=now+n*977, slot=Math.floor(when/P), t=(when%P)/1300;
+  const a={rot:Math.sin(now/(b.run?120:330)+n)*(b.run?.05:.035), sx:1, sy:1, dx:0, dy:b.run?-Math.abs(Math.sin(now/120+n))*.03:0};
+  const r=zrand(n,slot), side=zrand(slot,n)<.5?-1:1;
+  if(t<1){
+    const k=Math.sin(Math.PI*t);
+    if(r<(b.boss?.5:.18)){        // grito: estica o corpo e treme
+      a.sy+=.09*k; a.sx+=.05*k; a.rot+=Math.sin(now/28)*.045*k;
+      const key=b.id+":"+slot;
+      if(t<.15 && !screamed[key]){ screamed[key]=1; if(S.phase==="play") zvoice("attack", Math.max(.3,Math.min(1,4/b.dist)), b); }
+    }
+    else if(r<.34){ a.rot+=side*.3*k; a.sy-=.14*k; a.dx=side*.18*k; }                    // tropeça
+    else if(r<.52){ a.dx=side*.75*k; a.rot+=side*.12*Math.sin(Math.PI*2*t); }            // desvia para o lado
+  }
+  const q=(now-(hurt[b.id]||-1e9))/220;
+  if(q<1){ const k=Math.sin(Math.PI*q); a.rot+=(zrand(n,hurt[b.id])<.5?-1:1)*.13*k; a.sy-=.06*k; }   // tranco do tiro
+  return a;
+}
 // posição do zumbi na tela
 function zbox(b,V,now){
   const s=botScreen(b,V);
@@ -1453,14 +1482,37 @@ function zbox(b,V,now){
   let d=seen[b.id]||b.dist;
   const t=(now-(lunge[b.id]||-1e9))/600;
   if(t<1) d*=1-.32*Math.sin(Math.PI*t);   // bote para cima de você
-  const f=V.H*1.1*V.z, size=b.boss?1.6:1, feet=s.y+Z_EYE*f/d, h=Z_TALL*size*f/d;
-  return {x:s.x, rel:s.rel, d, f, size, feet, top:feet-h, h, w:.72*size*f/d, sh:1.944*size*f/d};
+  const f=V.H*1.1*V.z, size=b.boss?1.5:1, feet=s.y+Z_EYE*f/d, h=Z_TALL*size*f/d;
+  const act=zact(b,now);
+  return {x:s.x+act.dx*.72*size*f/d, act, rel:s.rel, d, f, size, feet, top:feet-h, h, w:.72*size*f/d, sh:1.944*size*f/d};
 }
-const zstep = (b,now) => (now/(b.boss?190:138)+parseInt(b.id.slice(1),10)*7)%Z_FRAMES;
+const zstep = (b,now) => (now/(b.boss?190:b.run?72:138)+parseInt(b.id.slice(1),10)*7)%Z_FRAMES;
 const zframe = (b,now) => zsheet[b.type%zsheet.length][zstep(b,now)|0];
+let bossCanvas=null, bossEyes=null;
 function zlive(b,now){   // 3D em alta resolução, para quem está perto
-  zstage.pose(b.type%zsheet.length, zstep(b,now)/Z_FRAMES*zstage.dur);
-  return zstage.r.domElement;
+  const eyes = zstage.pose(b.type%zsheet.length, zstep(b,now)/Z_FRAMES*zstage.dur);
+  if(!b.boss) return zstage.r.domElement;
+  const c = bossCanvas = bossCanvas || Object.assign(document.createElement("canvas"),{width:Z_HD,height:Z_HD*2}), g=c.getContext("2d");
+  g.globalCompositeOperation="source-over"; g.clearRect(0,0,c.width,c.height); g.drawImage(zstage.r.domElement,0,0);
+  g.globalCompositeOperation="source-atop"; g.fillStyle="rgba(45,0,6,.5)"; g.fillRect(0,0,c.width,c.height);
+  bossEyes=eyes;
+  return c;
+}
+function drawEyes(g,z,now){   // olhos vermelhos brilhando
+  if(!bossEyes) return;
+  const sw=z.sh*.5, y=-bossEyes.y/1.5*z.sh, r=Math.max(2,z.h*.011), glow=.85+.15*Math.sin(now/120);
+  g.globalCompositeOperation="lighter";
+  for(const side of [-1,1]){
+    const x=(bossEyes.x+side*bossEyes.gap)/.75*sw;
+    const gr=g.createRadialGradient(x,y,0,x,y,r*4*glow);
+    gr.addColorStop(0,"rgba(255,230,200,1)"); gr.addColorStop(.25,"rgba(255,30,0,.95)"); gr.addColorStop(1,"rgba(255,0,0,0)");
+    g.fillStyle=gr; g.beginPath(); g.arc(x,y,r*4*glow,0,7); g.fill();
+  }
+  g.globalCompositeOperation="source-over";
+}
+function quake(ms, px){   // o chão treme
+  ["hud","world"].forEach(id=>{ const el=$(id); el && el.animate && el.animate(Array.from({length:10},(_,i)=>({transform:"translate("+(i<9?(Math.random()-.5)*px:0)+"px,"+(i<9?(Math.random()-.5)*px:0)+"px)"})),{duration:ms}); });
+  kick=Math.max(kick,1.1); navigator.vibrate && navigator.vibrate(ms/2);
 }
 function drawZombies(g,V,now){
   let left=0, right=0;
@@ -1471,7 +1523,7 @@ function drawZombies(g,V,now){
   if(zstage) for(const b of [...S.bots].sort((a,z)=>a.dist-z.dist)){
     if(sharp.size>=(gun&&gun.frame>28?1:3)) break;
     const z=zbox(b,V,now);
-    if(!z.off && z.sh*dpr>Z_H*1.1 && z.x>-z.w && z.x<V.W+z.w) sharp.add(b);
+    if(!b.boss && !z.off && z.sh*dpr>Z_H*1.1 && z.x>-z.w && z.x<V.W+z.w) sharp.add(b);
   }
   for(const {b,c} of list){
     const z=zbox(b,V,now);
@@ -1485,16 +1537,31 @@ function drawZombies(g,V,now){
     if(c){   // morte: cai para trás e some
       const k=Math.min(1,t/.55), e=k*k;
       g.globalAlpha=Math.max(0,Math.min(1,(1.7-t)/.6));
-      g.rotate(c.side*e*.55); g.scale(1,1-e*.78);
+      if(c.style===0){ g.rotate(c.side*e*.55); g.scale(1,1-e*.78); }                       // cai para trás
+      else if(c.style===1){ g.translate(c.side*e*sw*.1,-e*z.h*.08); g.rotate(c.side*e*1.5); }   // tomba de lado
+      else if(c.style===2){ g.rotate(Math.sin(t*34)*.06*(1-k)); g.scale(1+e*.45,1-e*.82); }     // desaba
+      else { g.translate(c.side*k*sw*.35, -Math.sin(Math.PI*k)*z.h*.28); g.rotate(c.side*k*3.3); g.scale(1-k*.3,1-k*.3); }   // voa girando
+    } else {
+      const a=z.act, rise=Math.min(1,(now-(born[b.id]||0))/1100);
+      if(rise<1){   // sai do chão
+        g.beginPath(); g.rect(-sw*2,-z.sh*1.4,sw*4,z.sh*1.4); g.clip();
+        g.translate(Math.sin(now/35)*z.w*.03, (1-rise)*z.h*.95);
+      }
+      g.translate(0,a.dy*z.h); g.rotate(a.rot); g.scale(a.sx,a.sy);
     }
-    if(zsheet) g.drawImage(c ? c.img : sharp.has(b) ? zlive(b,now) : zframe(b,now), -sw/2, -z.sh, sw, z.sh);
+    if(zsheet) g.drawImage(c ? c.img : sharp.has(b) || (b.boss && zstage) ? zlive(b,now) : zframe(b,now), -sw/2, -z.sh, sw, z.sh);
     else { g.fillStyle="#5a7a4a"; g.fillRect(-z.w/2,-z.h,z.w,z.h); }
+    if(b.boss && !c && zstage) drawEyes(g,z,now);
     g.restore();
-    if(!c){
-      const bw=Math.max(34,z.w*.7), y=Math.max(64,z.top-10);
-      g.fillStyle="#000a"; g.fillRect(z.x-bw/2-1,y-1,bw+2,b.boss?9:7);
-      g.fillStyle=b.boss?"#ff8a00":"#ff3040"; g.fillRect(z.x-bw/2,y,bw*Math.max(0,b.hp/b.max),b.boss?7:5);
-      if(b.boss){ g.fillStyle="#ffb04a"; g.font="bold 13px system-ui"; g.textAlign="center"; g.fillText("CHEFÃO",z.x,y-4); g.textAlign="start"; }
+  }
+  // terra levantando de quem está saindo do chão
+  for(const b of S.bots){
+    const age=(now-(born[b.id]||0))/1100; if(age>=1) continue;
+    const z=zbox(b,V,now); if(z.off) continue;
+    g.fillStyle="rgba(95,70,45,"+(1-age)+")";
+    for(let i=0;i<14;i++){
+      const u=zrand(i,parseInt(b.id.slice(1),10))-.5, p=(age*2+i/14)%1;
+      g.beginPath(); g.arc(z.x+u*z.w*1.3*(.6+p), z.feet-Math.sin(Math.PI*p)*z.h*.14, Math.max(1.5,z.h*.012*(1-p*.5)),0,7); g.fill();
     }
   }
   // sangue no ponto do acerto
@@ -1517,23 +1584,27 @@ function drawZombies(g,V,now){
 function zombieHit(id,reg){
   if(!S.bots.some(b=>b.id===id) && !corpses.some(c=>c.b.id===id)) return;
   const v={head:.1, torso:.35, arm:.3, leg:.75}[reg]||.35;
+  hurt[id]=performance.now();
   puffs.push({id, v, t0:performance.now(), dots:Array.from({length:reg==="head"?18:10},()=>({a:Math.random()*7, s:.3+Math.random(), r:.006+Math.random()*.016}))});
 }
 function zombieDie(b){
   const now=performance.now();
   let img=zsheet?zframe(b,now):null;
   if(zstage && (seen[b.id]||b.dist)<5){ img=document.createElement("canvas"); img.width=Z_HD; img.height=Z_HD*2; img.getContext("2d").drawImage(zlive(b,now),0,0); }
-  corpses.push({b:{...b, dist:seen[b.id]||b.dist}, t0:now, side:Math.random()<.5?-1:1, img});
+  corpses.push({b:{...b, dist:seen[b.id]||b.dist}, t0:now, side:Math.random()<.5?-1:1, style:Math.random()*4|0, img});
   zvoice("die", Math.max(.3,Math.min(1,4/b.dist)), b);
 }
 function zombieAttack(id){
   const b=S.bots.find(b=>b.id===id); if(!b) return;
   lunge[id]=performance.now(); zvoice("attack",1,b);
+  if(b.boss) quake(450,26);
 }
 // gemidos sintetizados, do lado em que o zumbi está
 function zvoice(kind, vol, b){
   if(!audio || !b) return;
-  const t=audio.currentTime, len=kind==="attack"?.55:kind==="die"?.9:1.2;
+  const roar=kind==="roar"; if(roar) kind="attack";
+  const t=audio.currentTime, len=roar?2.2:kind==="attack"?.55:kind==="die"?.9:1.2;
+  if(roar){ burst(1.8,700,.8); burst(1.2,2400,.35,.15); }
   const base=(b.boss?48:70)+(parseInt(b.id.slice(1),10)*13)%55;
   const o=audio.createOscillator(), lfo=audio.createOscillator(), depth=audio.createGain(), filt=audio.createBiquadFilter(), g=audio.createGain();
   o.type="sawtooth";
@@ -1819,7 +1890,7 @@ const LOAD_IMGS=['/9j//gAQTGF2YzYwLjMxLjEwMgD/2wBDAAgICAkICQsLCwsLCw0MDQ0NDQ0NDQ
 const LOAD_BARS=[[298/1672,862/941,1376/1672,881/941],[261/1672,858/941,1410/1672,882/941],[261/1672,858/941,1411/1672,882/941]];
 const LOAD_MS=15000, LOAD_MAX=30000;
 const TIPS_DRONE=["Mire bem: acertar o ponto certo causa mais dano.","Os drones vêm de todos os lados. Siga as setas amarelas.","O kit de cura é usado sozinho quando a vida fica baixa.","Recarregue antes que a próxima onda chegue.","Aumente o volume para ouvir os tiros dos drones."];
-const TIPS_ZOMBIE=["Tiro na cabeça derruba o zumbi bem mais rápido.","Não deixe chegarem perto: de perto eles atacam.","Ouça os gemidos e siga as setas amarelas.","A cada 5 ondas vem um chefão.","Recarregue enquanto eles ainda estão longe."];
+const TIPS_ZOMBIE=["Tiro na cabeça derruba o zumbi bem mais rápido.","Não deixe chegarem perto: de perto eles atacam.","Ouça os gemidos e siga as setas amarelas.","A cada 3 ondas vem um chefão.","Recarregue enquanto eles ainda estão longe."];
 const TIPS_PVP=["Tiro na cabeça tira muito mais vida.","Cada jogador deve usar a camiseta da sua cor.","O kit de cura é usado sozinho quando a vida fica baixa.","Recarregue protegido, fora da vista do inimigo.","Olhe por onde anda: não corra olhando só para a tela."];
 let loading=null, camReady=null;
 function placeLoad(i){
