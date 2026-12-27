@@ -1401,9 +1401,10 @@ let flashUntil=0, markUntil=0;
 let beam = null;
 /* ---------- apocalipse zumbi ---------- */
 // modelo: "Animated Zombie Characters Walking Dead Loop" por LasquetiSpice (sketchfab.com/LasquetiSpice), CC BY 4.0, comprimido
-// Para não pesar, o 3D é "fotografado" uma vez (32 quadros de cada um dos 4 zumbis) e o jogo só desenha as fotos.
-const Z_FRAMES=32, Z_W=200, Z_H=400, Z_EYE=1.38, Z_TALL=1.75;
-let zsheet=null, zloading=false, zfail=false, corpses=[], puffs=[], lunge={}, nextGroan=0;
+// Para não pesar, os zumbis longe são "fotos" (32 quadros de cada um) tiradas no carregamento;
+// os que chegam perto são desenhados em 3D na hora, em alta resolução.
+const Z_FRAMES=32, Z_W=200, Z_H=400, Z_HD=512, Z_EYE=1.38, Z_TALL=1.75;
+let zstage=null, zsheet=null, zloading=false, zfail=false, corpses=[], puffs=[], lunge={}, nextGroan=0;
 function loadZombies(){
   if(zsheet||zloading) return;
   zloading=true; zfail=false;
@@ -1417,22 +1418,31 @@ function loadZombies(){
     const cam=new THREE.OrthographicCamera(-.375,.375,.75,-.75,.1,30);
     const root=model.getObjectByName("GLTF_SceneRootNode"), chars=root.children.slice();
     const mixer=new THREE.AnimationMixer(model), dur=gl.animations[0].duration; mixer.clipAction(gl.animations[0]).play();
-    model.traverse(o=>o.frustumCulled=false);
-    const sheet=chars.map(()=>[]), hip=new THREE.Vector3(); let i=0, f=0;
+    model.traverse(o=>{
+      o.frustumCulled=false;
+      if(o.isMesh && o.material.map) o.material.map.anisotropy=4;
+    });
+    const hips=chars.map(c=>{ let h=null; c.traverse(o=>{ if(!h && /^Hips/.test(o.name)) h=o; }); return h; });
+    const hip=new THREE.Vector3();
+    // desenha o zumbi i no instante t (segundos da animação)
+    const pose=(i,t)=>{
+      chars.forEach((c,k)=>c.visible=k===i);
+      mixer.setTime(t%dur); scene.updateMatrixWorld(true);
+      hips[i].getWorldPosition(hip);
+      cam.position.set(hip.x,.75,hip.z+6); r.render(scene,cam);   // a câmera segue o quadril: o zumbi anda no lugar
+    };
+    const sheet=chars.map(()=>[]); let i=0, f=0;
     const step=()=>{
       for(let n=0;n<4 && i<chars.length;n++){
-        chars.forEach((c,k)=>c.visible=k===i);
-        mixer.setTime(f/Z_FRAMES*dur); scene.updateMatrixWorld(true);
-        let h=null; chars[i].traverse(o=>{ if(!h && /^Hips/.test(o.name)) h=o; });
-        h.getWorldPosition(hip);
-        cam.position.set(hip.x,.75,hip.z+6); r.render(scene,cam);   // a câmera segue o quadril: o zumbi anda no lugar
-        const c=document.createElement("canvas"); c.width=Z_W; c.height=Z_H; c.getContext("2d").drawImage(r.domElement,0,0);
+        pose(i, f/Z_FRAMES*dur);
+        const c=document.createElement("canvas"); c.width=Z_W; c.height=Z_H; c.getContext("2d").drawImage(r.domElement,0,0,Z_W,Z_H);
         sheet[i].push(c);
         if(++f===Z_FRAMES){ f=0; i++; }
       }
       if(i<chars.length) return setTimeout(step,0);
-      zsheet=sheet; zloading=false; r.dispose(); r.forceContextLoss();
+      zsheet=sheet; zstage={r,pose,dur}; zloading=false;
     };
+    r.setSize(Z_HD,Z_HD*2,false);
     step();
   }, undefined, fail);
 }
@@ -1446,11 +1456,23 @@ function zbox(b,V,now){
   const f=V.H*1.1*V.z, size=b.boss?1.6:1, feet=s.y+Z_EYE*f/d, h=Z_TALL*size*f/d;
   return {x:s.x, rel:s.rel, d, f, size, feet, top:feet-h, h, w:.72*size*f/d, sh:1.944*size*f/d};
 }
-const zframe = (b,now) => zsheet[b.type%zsheet.length][((now/(b.boss?190:138)+parseInt(b.id.slice(1),10)*7)|0)%Z_FRAMES];
+const zstep = (b,now) => (now/(b.boss?190:138)+parseInt(b.id.slice(1),10)*7)%Z_FRAMES;
+const zframe = (b,now) => zsheet[b.type%zsheet.length][zstep(b,now)|0];
+function zlive(b,now){   // 3D em alta resolução, para quem está perto
+  zstage.pose(b.type%zsheet.length, zstep(b,now)/Z_FRAMES*zstage.dur);
+  return zstage.r.domElement;
+}
 function drawZombies(g,V,now){
   let left=0, right=0;
   corpses=corpses.filter(c=>now-c.t0<1700);
   const list=[...S.bots.map(b=>({b})), ...corpses.map(c=>({b:c.b, c}))].sort((a,z)=>z.b.dist-a.b.dist);
+  // os 3 mais próximos que ficariam borrados são desenhados ao vivo (só 1 em celular lento)
+  const sharp=new Set(), dpr=Math.min(2,window.devicePixelRatio||1);
+  if(zstage) for(const b of [...S.bots].sort((a,z)=>a.dist-z.dist)){
+    if(sharp.size>=(gun&&gun.frame>28?1:3)) break;
+    const z=zbox(b,V,now);
+    if(!z.off && z.sh*dpr>Z_H*1.1 && z.x>-z.w && z.x<V.W+z.w) sharp.add(b);
+  }
   for(const {b,c} of list){
     const z=zbox(b,V,now);
     if(z.off){ if(!c) z.rel<0?left++:right++; continue; }
@@ -1465,7 +1487,7 @@ function drawZombies(g,V,now){
       g.globalAlpha=Math.max(0,Math.min(1,(1.7-t)/.6));
       g.rotate(c.side*e*.55); g.scale(1,1-e*.78);
     }
-    if(zsheet) g.drawImage(c?c.img:zframe(b,now), -sw/2, -z.sh, sw, z.sh);
+    if(zsheet) g.drawImage(c ? c.img : sharp.has(b) ? zlive(b,now) : zframe(b,now), -sw/2, -z.sh, sw, z.sh);
     else { g.fillStyle="#5a7a4a"; g.fillRect(-z.w/2,-z.h,z.w,z.h); }
     g.restore();
     if(!c){
@@ -1499,7 +1521,9 @@ function zombieHit(id,reg){
 }
 function zombieDie(b){
   const now=performance.now();
-  corpses.push({b:{...b, dist:seen[b.id]||b.dist}, t0:now, side:Math.random()<.5?-1:1, img:zsheet?zframe(b,now):null});
+  let img=zsheet?zframe(b,now):null;
+  if(zstage && (seen[b.id]||b.dist)<5){ img=document.createElement("canvas"); img.width=Z_HD; img.height=Z_HD*2; img.getContext("2d").drawImage(zlive(b,now),0,0); }
+  corpses.push({b:{...b, dist:seen[b.id]||b.dist}, t0:now, side:Math.random()<.5?-1:1, img});
   zvoice("die", Math.max(.3,Math.min(1,4/b.dist)), b);
 }
 function zombieAttack(id){
