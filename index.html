@@ -1925,11 +1925,61 @@ function buildCity(scene){
   buildSky(scene);
   return fires;
 }
-function buildSky(scene){
+/* ---------- céu HDR e correção de cor (mapas zumbi) ---------- */
+const GRADE={exposure:1.55, saturation:1.12, contrast:1.06};   // brilho, força das cores e contraste
+function colorGrade(r){   // curva de cinema (ACES) + sombras frias e luzes quentes
+  const chunk=THREE.ShaderChunk.tonemapping_pars_fragment;
+  THREE.ShaderChunk.tonemapping_pars_fragment=chunk.replace("vec3 CustomToneMapping( vec3 color ) { return color; }",
+    `vec3 CustomToneMapping( vec3 color ) {
+      vec3 c = ACESFilmicToneMapping( color );
+      float l = dot( c, vec3(0.2126,0.7152,0.0722) );
+      c = mix( vec3(l), c, ${GRADE.saturation.toFixed(3)} );
+      c *= mix( vec3(0.92,0.99,1.10), vec3(1.07,1.01,0.93), smoothstep(0.0,0.45,l) );
+      c = pow( max(c,0.0)/0.18, vec3(${GRADE.contrast.toFixed(3)}) )*0.18;
+      return saturate( c );
+    }`);
+  r.toneMapping=THREE.CustomToneMapping; r.toneMappingExposure=GRADE.exposure;
+}
+function hdrSky(scene,forest){   // cúpula com brilho acima de 1, comprimido pela curva de cor
+  const col=h=>new THREE.Color(h).convertSRGBToLinear();
+  const mat=new THREE.ShaderMaterial({side:THREE.BackSide, depthWrite:false,
+    uniforms:{ time:{value:0}, moonDir:{value:new THREE.Vector3(-30,26.4,-45).normalize()},
+      horizon:{value:new THREE.Color(forest?0x060c0c:0x05070d)},   // mesma cor da neblina
+      zenith:{value:col(forest?0x071019:0x0a0f24)}, mid:{value:col(forest?0x17343a:0x222c55)},
+      glow:{value:col(forest?0x2c5a48:0x8a3514)}, silver:{value:col(forest?0x9fd8cc:0xaab8ff)} },
+    vertexShader:`varying vec3 vDir;
+      void main(){ vDir=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader:`uniform float time; uniform vec3 moonDir, horizon, zenith, mid, glow, silver; varying vec3 vDir;
+      float hash(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
+      float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+        return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+      float fbm(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<5;i++){ v+=a*noise(p); p=p*2.03+17.1; a*=0.5; } return v; }
+      void main(){
+        vec3 d=normalize(vDir); float h=max(d.y,0.0), m=max(dot(d,moonDir),0.0);
+        vec3 c=mix(mid, zenith, smoothstep(0.08,0.75,h));
+        c+=glow*exp(-h*7.0)*(0.55+0.45*noise(d.xz*3.0));               // clarão no horizonte
+        c+=silver*(pow(m,700.0)*3.0 + pow(m,40.0)*0.5 + pow(m,6.0)*0.12);   // halo da lua
+        float n=fbm(d.xz/(h+0.22)*1.6 + vec2(time*0.012, time*0.004));
+        float cloud=smoothstep(0.46,0.78,n)*smoothstep(0.02,0.2,h);
+        vec3 lit=mid*0.45 + silver*(pow(m,5.0)*1.3+0.03) + glow*exp(-h*5.0)*0.5;
+        c=mix(c, lit, cloud*0.85);
+        gl_FragColor=vec4(c,1.0);
+        #include <tonemapping_fragment>
+        #include <encodings_fragment>
+        gl_FragColor.rgb=mix(horizon, gl_FragColor.rgb, smoothstep(0.0,0.13,d.y));
+        gl_FragColor.rgb+=(hash(gl_FragCoord.xy)-0.5)/255.0;   // evita faixas no degradê
+      }`});
+  const dome=new THREE.Mesh(new THREE.SphereGeometry(100,48,24), mat);
+  dome.renderOrder=-1; dome.frustumCulled=false;
+  dome.onBeforeRender=()=>mat.uniforms.time.value=(performance.now()/1000)%3600;
+  scene.add(dome);
+}
+function buildSky(scene,forest){
+  hdrSky(scene,forest);
   const R=seeded(555), rn=(a,b)=>a+R()*(b-a);
   // lua e estrelas
   const moonTex=canvasTex(128,128,g=>{ const gr=g.createRadialGradient(64,64,0,64,64,64); gr.addColorStop(0,"#dfe6f5"); gr.addColorStop(.3,"#c3cde4"); gr.addColorStop(.34,"rgba(120,140,190,.35)"); gr.addColorStop(1,"rgba(60,80,140,0)"); g.fillStyle=gr; g.fillRect(0,0,128,128); g.fillStyle="rgba(120,130,160,.35)"; for(let i=0;i<9;i++){ g.beginPath(); g.arc(rn(52,76),rn(52,76),rn(2,5),0,7); g.fill(); } });
-  const moon=new THREE.Sprite(new THREE.SpriteMaterial({map:moonTex, fog:false, depthWrite:false})); moon.position.set(-30,28,-45); moon.scale.set(16,16,1); scene.add(moon);
+  const moon=new THREE.Sprite(new THREE.SpriteMaterial({map:moonTex, fog:false, depthWrite:false})); moon.position.set(-30,28,-45); moon.scale.set(16,16,1); moon.material.color.setScalar(2.4); scene.add(moon);
   const stars=[]; for(let i=0;i<500;i++){ const a=R()*7, h=rn(.15,1), r=Math.sqrt(1-h*h); stars.push(Math.cos(a)*r*80, h*80, Math.sin(a)*r*80); }
   const sg=new THREE.BufferGeometry(); sg.setAttribute("position",new THREE.Float32BufferAttribute(stars,3));
   scene.add(new THREE.Points(sg,new THREE.PointsMaterial({color:0x8d9bc0, size:1.3, sizeAttenuation:false, fog:false})));
@@ -2111,7 +2161,7 @@ function buildForest(scene){
   // fogo, carro, céu e vaga-lumes
   const fires=[makeFire(scene,CAMP.x,CAMP.z,.2,1.15)];
   loadCars(scene,FCARS);
-  buildSky(scene);
+  buildSky(scene,true);
   const fly=[]; for(let i=0;i<70;i++) fly.push(rn(-12,12),rn(.4,2.2),rn(-12,12));
   const fg=new THREE.BufferGeometry(); fg.setAttribute("position",new THREE.Float32BufferAttribute(fly,3));
   scene.add(new THREE.Points(fg,new THREE.PointsMaterial({color:0xc8ff70, map:ar.dot, size:.05, transparent:true, opacity:.8, depthWrite:false})));
@@ -2143,6 +2193,7 @@ function arenaInit(){
   $("game").insertBefore(canvas, $("hud"));
   const r=new THREE.WebGLRenderer({canvas, antialias:true, powerPreference:"high-performance"});
   r.setPixelRatio(Math.min(1.5,devicePixelRatio||1)); r.outputEncoding=THREE.sRGBEncoding;
+  colorGrade(r);
   const scene=new THREE.Scene(); scene.background=new THREE.Color(0x05070d); scene.fog=new THREE.FogExp2(0x05070d,.068);
   const cam=new THREE.PerspectiveCamera(56,2,.05,120); scene.add(cam);
   scene.add(new THREE.HemisphereLight(0x52648f,0x140f0a,.36));
