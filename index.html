@@ -244,9 +244,6 @@ const WEAPONS = [
   {n:"Pistola 9mm",  dmg:25, mag:6,  rate:450,  reload:2500, radius:25,  zoom:1},
   {n:"MP5",     dmg:12, mag:30, rate:120,  reload:2800, radius:20,  zoom:1, auto:true},
   {n:"AKM",       dmg:18, mag:30, rate:100,  reload:3200, radius:20,  zoom:1, auto:true},
-  {n:"Sniper",    dmg:80, mag:5,  rate:1500, reload:1500, radius:6,   zoom:2.5},
-  {n:"Granada",   dmg:50, mag:2,  rate:2500, reload:6000, radius:170, zoom:1, area:true, delay:1500},
-  {n:"Foguete",   dmg:90, mag:1,  rate:1000, reload:4500, radius:90,  zoom:1, area:true, delay:500},
   {n:"Faca",      dmg:36, mag:1,  rate:650,  reload:0,    radius:60,  zoom:1, melee:true, delay:220}
 ];
 const COLORS = [["VERMELHA","#ff3040"],["AZUL","#2a7bff"],["VERDE","#22cc55"],["AMARELA","#ffd400"],["ROSA","#ff3fc0"]];
@@ -254,7 +251,7 @@ const COLORS = [["VERMELHA","#ff3040"],["AZUL","#2a7bff"],["VERDE","#22cc55"],["
    dano final = REGION_DMG x WEAPON_MULT (mesma ordem das armas) */
 const REGION_DMG = {head:25, torso:12, arm:5, leg:8};
 const REGION_NAME = {head:"cabeça", torso:"tronco", arm:"braço", leg:"perna"};
-const WEAPON_MULT = [1, 1, .5, .7, 3, 2, 3.6, 3];
+const WEAPON_MULT = [1, 1, .5, .7, 3];
 function zone(u,v){ // u,v = posição da mira dentro do corpo (0 a 1)
   if(u<0||u>1||v<0||v>1) return null;
   if(v<.18) return Math.abs(u-.5)<.22 ? "head" : null;
@@ -273,7 +270,7 @@ let playing = false, weapon = 0, ammo = WEAPONS.map(w=>w.mag), busy = WEAPONS.ma
 let stream, model = null, people = [], yaw = 0, pitch = 0, dragYaw = 0, hasGyro = false, audio, wake, matchId = 0;
 
 /* ---------- zumbi: começa só com a faca, as armas ficam no chão ---------- */
-const KNIFE = 7;
+const KNIFE = 4;
 let owned = WEAPONS.map((w,i)=>i!==KNIFE);
 const nextOwned = step => { let i=weapon; do i=(i+step+WEAPONS.length)%WEAPONS.length; while(!owned[i]); return i; };
 
@@ -2799,23 +2796,62 @@ function drawNight(g,V,now){
 
 /* ---------- armas espalhadas pelo mapa (cada jogador pega as suas) ---------- */
 const PICK_DIST=2;
-function groundGun(i){   // arma deitada no chão, com brilho e nome para achar no escuro
-  const g=new THREE.Group(), body=new THREE.Group();
-  const mat=c=>new THREE.MeshStandardMaterial({color:c, roughness:.45, metalness:.6, emissive:c, emissiveIntensity:.35});
-  const metal=mat(0x70767f), dark=mat(0x34373d), wood=mat(0x8a5328), green=mat(0x4f6b32);
-  const box=(w,h,d,m,x,y,z=0,rz=0)=>{ const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m); o.position.set(x,y,z); o.rotation.z=rz; body.add(o); };
-  const tube=(r,len,m,x,y)=>{ const o=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,10),m); o.position.set(x,y,0); o.rotation.z=Math.PI/2; body.add(o); };
-  if(i<2){ const s=i===0?1.15:1; box(.32*s,.08,.06,i===0?metal:dark,.02,0); box(.09,.18,.055,dark,-.09,-.11,0,-.25); }
-  else if(i===2){ box(.36,.11,.07,dark,0,0); tube(.022,.2,metal,.27,.01); box(.07,.22,.05,dark,.07,-.15,0,.2); box(.08,.15,.055,dark,-.13,-.11,0,-.25); box(.2,.05,.04,metal,-.27,.01); }
-  else if(i===3){ box(.4,.1,.07,dark,0,0); tube(.02,.34,metal,.36,.015); box(.16,.08,.075,wood,.23,-.005); box(.08,.24,.055,dark,.06,-.15,0,.4); box(.07,.15,.055,wood,-.13,-.11,0,-.3); box(.26,.11,.06,wood,-.33,-.03,0,.12); }
-  else if(i===4){ box(.44,.09,.07,green,0,0); tube(.018,.55,metal,.48,.01); tube(.04,.28,dark,0,.1); box(.3,.13,.065,green,-.35,-.03); box(.07,.14,.05,dark,-.12,-.1,0,-.25); }
-  else if(i===5){ tube(.075,.34,green,.1,0); box(.28,.08,.07,dark,-.2,-.01); box(.07,.16,.05,dark,-.06,-.12,0,-.2); }
-  else { tube(.07,.9,green,0,0); const tip=new THREE.Mesh(new THREE.ConeGeometry(.095,.24,10),mat(0x9a3b25)); tip.position.x=.56; tip.rotation.z=-Math.PI/2; body.add(tip); box(.07,.16,.05,dark,-.05,-.13); }
-  body.rotation.x=-Math.PI/2; body.position.y=.1; body.scale.setScalar(1.25); g.add(body);
-  const ring=new THREE.Mesh(new THREE.RingGeometry(.48,.56,32), new THREE.MeshBasicMaterial({color:0xffdd33, transparent:true, opacity:.5, depthWrite:false}));
-  ring.rotation.x=-Math.PI/2; ring.position.y=.03; g.add(ring);
-  const tag=canvasTex(256,64,c=>{ c.font="bold 30px system-ui"; c.textAlign="center"; c.lineWidth=6; c.strokeStyle="#000"; c.strokeText(WEAPONS[i].n,128,42); c.fillStyle="#ffdd33"; c.fillText(WEAPONS[i].n,128,42); });
-  const label=new THREE.Sprite(new THREE.SpriteMaterial({map:tag, transparent:true})); label.position.y=.55; label.scale.set(.8,.2,1); g.add(label);
+// no chão vai o próprio modelo 3D da arma, sem os braços, sem anel e sem nome
+const GROUND=[
+  {len:.42, skip:/^arms$/,           time:()=>CLIP.idle,        data:()=>bytes(ARMS_GLB)},
+  {len:.34, keep:/^Material_219$/,   clip:"Idle", at:0,         data:()=>bytes(PIST_GLB), color:.35},
+  {len:.82, keep:/LayeredMaterial/,  clip:"Take", at:.999,      data:()=>bytes(MP5_GLB),  color:.35},
+  {len:1.05, skip:/TEXTURA|bullet/,  time:()=>AK_CLIP.idle[0],  url:"ak.glb"}
+];
+const groundCache=[];
+function groundModel(i){
+  const c=GROUND[i];
+  return groundCache[i] = groundCache[i] || new Promise((ok,fail)=>{
+    const done=gl=>{
+      const model=gl.scene, mixer=new THREE.AnimationMixer(model);
+      const clip=c.clip ? gl.animations.find(a=>a.name.includes(c.clip)) : gl.animations[0];
+      mixer.clipAction(clip).play(); mixer.setTime(c.clip ? clip.duration*c.at : c.time());
+      model.updateMatrixWorld(true);
+      const parts=[], box=new THREE.Box3(), v=new THREE.Vector3();
+      model.traverse(o=>{
+        if(!o.isMesh) return;
+        const name=o.material.name||"";
+        if((c.keep && !c.keep.test(name)) || (c.skip && c.skip.test(name))) return;
+        // congela a pose da animação numa peça parada
+        const src=o.geometry, n=src.attributes.position.count, pos=new Float32Array(n*3);
+        if(o.isSkinnedMesh) o.skeleton.update();
+        for(let k=0;k<n;k++){
+          v.fromBufferAttribute(src.attributes.position,k); if(o.isSkinnedMesh) o.boneTransform(k,v);
+          v.applyMatrix4(o.matrixWorld).toArray(pos,k*3); box.expandByPoint(v);
+        }
+        const geo=new THREE.BufferGeometry(); geo.setAttribute("position",new THREE.BufferAttribute(pos,3));
+        if(src.attributes.uv) geo.setAttribute("uv",src.attributes.uv);
+        if(src.index) geo.setIndex(src.index);
+        parts.push({geo, src:o.material});
+      });
+      if(!parts.length) return fail(new Error("arma sem peças"));
+      // deita a arma: o lado mais comprido no chão, o mais fino para cima
+      const size=box.getSize(new THREE.Vector3()).toArray(), mid=box.getCenter(new THREE.Vector3());
+      const [long,middle,thin]=[0,1,2].sort((a,b)=>size[b]-size[a]);
+      const rows=[[0,0,0],[0,0,0],[0,0,0]]; rows[0][long]=1; rows[1][thin]=1; rows[2][middle]=1;
+      const m=new THREE.Matrix4().set(...rows[0],0, ...rows[1],0, ...rows[2],0, 0,0,0,1);
+      if(m.determinant()<0) m.premultiply(new THREE.Matrix4().makeScale(1,1,-1));
+      const k=c.len/size[long], group=new THREE.Group();
+      parts.forEach(({geo,src})=>{
+        geo.translate(-mid.x,-mid.y,-mid.z); geo.applyMatrix4(m); geo.scale(k,k,k); geo.translate(0,size[thin]*k/2+.012,0); geo.computeVertexNormals();
+        const mat=new THREE.MeshStandardMaterial({map:src.map||null, color:src.color.clone(), roughness:.42, metalness:.3, side:THREE.DoubleSide});
+        if(c.color) mat.color.setScalar(c.color);
+        group.add(new THREE.Mesh(geo,mat));
+      });
+      ok(group);
+    };
+    const loader=new THREE.GLTFLoader();
+    c.url ? loader.load(c.url,done,undefined,fail) : loader.parse(c.data(),"",done,fail);
+  });
+}
+function groundGun(i){
+  const g=new THREE.Group();
+  groundModel(i).then(m=>g.add(m.clone())).catch(e=>{ groundCache[i]=null; console.error("arma no chão",e); });
   return g;
 }
 function placePickups(){
@@ -2825,7 +2861,7 @@ function placePickups(){
   ar.pickups=WEAPONS.map((w,i)=>i).filter(i=>i!==KNIFE).map((i,n,all)=>{
     let p={x:0,z:4};
     for(let t=0;t<200;t++){   // cada arma num setor diferente, fora de muros e carros
-      const a=turn+(n+.15+R()*.7)/all.length*Math.PI*2, d=4+R()*7.5;
+      const a=turn+(n+.15+R()*.7)/all.length*Math.PI*2, d=5+R()*(ARENA_R+mapGrow()-6);   // espalhadas pelo mapa todo
       p={x:Math.cos(a)*d, z:Math.sin(a)*d};
       if(!grid[cellOf(p)]) break;
     }
