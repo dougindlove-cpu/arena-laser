@@ -174,6 +174,7 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
   <p class="small">Braços e pistola: "heavy pistol animated", de DJMaesen (sketchfab.com/bumstrum), licença CC BY 4.0, com texturas reduzidas.</p>
   <p class="small">Árvores, plantas e pedras: "Low Poly Forest Tree Pack", de 99.Miles (sketchfab.com/99.Miles), licença CC BY 4.0, com texturas reduzidas.</p>
   <p class="small">Barraca: "Tent", de Tactical_Gamer (sketchfab.com/Tactical_Beard), licença CC BY 4.0, com texturas reduzidas.</p>
+  <p class="small">Torre: "Watch Tower", de Ray Ferric (sketchfab.com/rayferric), licença CC BY 4.0, com texturas reduzidas.</p>
 </div></div>
 
 <div class="screen" id="lobby"><div class="box">
@@ -2162,10 +2163,13 @@ function trailDist(x,z){
 const FCARS=[{x:3.7,z:-4.1,ry:.55,paint:0x5c0a1f}];
 const CABIN={x:9.2,z:-9.3,ry:-.75,w:1.8,l:1.4,h:2.3};
 const CAMP={x:-8.7,z:8.4}, TENT={x:-11.6,z:6.4,ry:.9,w:1.15,l:1.15,h:1.45};
+// torre de vigia no meio da mata, com a escada virada para o ponto de partida
+const TOWER={x:-4.6,z:-4.6,ry:Math.PI/4,w:1.68,l:1.6,h:6};
+const LADDER={x:TOWER.x+Math.sin(TOWER.ry)*2.8,z:TOWER.z+Math.cos(TOWER.ry)*2.8,ry:TOWER.ry,w:.45,l:1.2,h:1.6};
 const FOREST=(()=>{
   const R=seeded(2468), rn=(a,b)=>a+R()*(b-a);
   const trees=[], rocks=[], logs=[];
-  const taken=(x,z,pad)=>[[FCARS[0].x,FCARS[0].z,3.4],[CABIN.x,CABIN.z,3.4],[CAMP.x,CAMP.z,2.3],[TENT.x,TENT.z,2.5],[0,0,3.2]].some(([a,b,r])=>Math.hypot(x-a,z-b)<r+pad);
+  const taken=(x,z,pad)=>[[FCARS[0].x,FCARS[0].z,3.4],[CABIN.x,CABIN.z,3.4],[CAMP.x,CAMP.z,2.3],[TENT.x,TENT.z,2.5],[0,0,3.2],[TOWER.x,TOWER.z,4.3],[LADDER.x,LADDER.z,2.3]].some(([a,b,r])=>Math.hypot(x-a,z-b)<r+pad);
   const free=(x,z,gap)=>![...trees,...rocks,...logs].some(o=>Math.hypot(x-o.x,z-o.z)<gap+(o.len||0)/2);
   for(let i=0;i<900 && logs.length<5;i++){ const x=rn(-12,12), z=rn(-12,12); if(trailDist(x,z)>2.2 && !taken(x,z,.8) && free(x,z,2.6)){ const ry=rn(0,3.14); logs.push({x,z,ry,len:2.4,w:1.2,l:.24,h:.55}); } }
   for(let i=0;i<900 && rocks.length<9;i++){ const x=rn(-12.5,12.5), z=rn(-12.5,12.5); if(trailDist(x,z)>1.9 && !taken(x,z,.3) && free(x,z,2.4)) rocks.push({x,z,ry:rn(0,6),w:.5,l:.45,h:.95}); }
@@ -2182,7 +2186,7 @@ const FOREST=(()=>{
     const s=rn(.75,1.35); trees.push({x,z,ry:rn(0,1.5),s,w:.16*s,l:.16*s,h:8}); n++; }
   return {trees,rocks,logs};
 })();
-const FOREST_OBST=[...FOREST.trees, ...FOREST.rocks, ...FOREST.logs, CABIN, TENT, {x:CAMP.x,z:CAMP.z,ry:0,w:.45,l:.45,h:.3},
+const FOREST_OBST=[...FOREST.trees, ...FOREST.rocks, ...FOREST.logs, CABIN, TENT, TOWER, LADDER, {x:CAMP.x,z:CAMP.z,ry:0,w:.45,l:.45,h:.3},
   ...FCARS.map(c=>({...c, w:1.0, l:2.15, h:1.0, cabin:1.45}))];
 function setMap(name){
   const next=name==="forest"?FOREST_OBST:CITY_OBST;
@@ -2259,7 +2263,7 @@ function plantForest(scene){
   loadPack().then(k=>{
     const R=seeded(97531), rn=(a,b)=>a+R()*(b-a), any=a=>a[R()*a.length|0], out=[];
     const add=(model,x,z,h,o={})=>out.push({model,x,z,h,ry:R()*7,...o});
-    const busy=(x,z)=>[[FCARS[0].x,FCARS[0].z,3],[CABIN.x,CABIN.z,3],[CAMP.x,CAMP.z,2],[TENT.x,TENT.z,2.2]].some(([a,b,r])=>Math.hypot(x-a,z-b)<r);
+    const busy=(x,z)=>[[FCARS[0].x,FCARS[0].z,3],[CABIN.x,CABIN.z,3],[CAMP.x,CAMP.z,2],[TENT.x,TENT.z,2.2],[TOWER.x,TOWER.z,3.4],[LADDER.x,LADDER.z,1.4]].some(([a,b,r])=>Math.hypot(x-a,z-b)<r);
     for(const t of FOREST.trees){
       const n=R(), d=Math.hypot(t.x,t.z);
       if(n<.6) add(any(k.pine),t.x,t.z,rn(8,12));
@@ -2362,6 +2366,13 @@ function buildForest(scene){
   const lamp=new THREE.PointLight(0xffa040,.9,7,1.5); lamp.position.set(.8,1.4,CABIN.l+.6); cabin.add(lamp);
   // acampamento: barraca e fogueira
   const tent=new THREE.Group(); tent.position.set(TENT.x,0,TENT.z); tent.rotation.y=TENT.ry; scene.add(tent);
+  // torre de vigia: arquivo torre.glb ("Watch Tower", de Ray Ferric, licença CC-BY 4.0)
+  new THREE.GLTFLoader().load("torre.glb", gl=>{
+    const model=gl.scene;
+    model.traverse(o=>{ if(o.isMesh){ o.material.side=THREE.DoubleSide; o.material.metalness=0; o.material.roughness=1; o.castShadow=o.receiveShadow=true; } });
+    model.scale.setScalar(1.3); model.position.set(TOWER.x,-.03,TOWER.z); model.rotation.y=TOWER.ry;
+    scene.add(model);
+  }, undefined, e=>{ console.error("torre",e); event({text:"Não consegui carregar a torre (torre.glb)."}); });
   // barraca: arquivo tenda.glb ("Tent", de Tactical_Gamer, licença CC-BY 4.0), com a porta virada para a fogueira
   new THREE.GLTFLoader().load("tenda.glb", gl=>{
     const model=gl.scene;
