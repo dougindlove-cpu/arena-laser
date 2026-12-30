@@ -173,6 +173,7 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
   <p class="small" id="err"></p>
   <p class="small">Braços e pistola: "heavy pistol animated", de DJMaesen (sketchfab.com/bumstrum), licença CC BY 4.0, com texturas reduzidas.</p>
   <p class="small">Árvores, plantas e pedras: "Low Poly Forest Tree Pack", de 99.Miles (sketchfab.com/99.Miles), licença CC BY 4.0, com texturas reduzidas.</p>
+  <p class="small">Barraca: "Tent", de Tactical_Gamer (sketchfab.com/Tactical_Beard), licença CC BY 4.0, com texturas reduzidas.</p>
 </div></div>
 
 <div class="screen" id="lobby"><div class="box">
@@ -2142,7 +2143,7 @@ function trailDist(x,z){
 }
 const FCARS=[{x:3.7,z:-4.1,ry:.55,paint:0x5c0a1f}];
 const CABIN={x:9.2,z:-9.3,ry:-.75,w:1.8,l:1.4,h:2.3};
-const CAMP={x:-8.7,z:8.4}, TENT={x:-11.6,z:6.4,ry:.9,w:.95,l:1.15,h:1.3};
+const CAMP={x:-8.7,z:8.4}, TENT={x:-11.6,z:6.4,ry:.9,w:1.15,l:1.15,h:1.45};
 const FOREST=(()=>{
   const R=seeded(2468), rn=(a,b)=>a+R()*(b-a);
   const trees=[], rocks=[], logs=[];
@@ -2343,10 +2344,14 @@ function buildForest(scene){
   const lamp=new THREE.PointLight(0xffa040,.9,7,1.5); lamp.position.set(.8,1.4,CABIN.l+.6); cabin.add(lamp);
   // acampamento: barraca e fogueira
   const tent=new THREE.Group(); tent.position.set(TENT.x,0,TENT.z); tent.rotation.y=TENT.ry; scene.add(tent);
-  const prism=new THREE.CylinderGeometry(.9,.9,2.2,3); prism.rotateX(-Math.PI/2);   // lona em formato de triângulo
-  put(prism,mat(0x46502e,{flatShading:true}),0,.45,0,0,tent);
-  const door=new THREE.Shape([new THREE.Vector2(-.42,0),new THREE.Vector2(.42,0),new THREE.Vector2(0,.98)]);
-  put(new THREE.ShapeGeometry(door),mat(0x0c0d08),0,.01,1.11,0,tent);
+  // barraca: arquivo tenda.glb ("Tent", de Tactical_Gamer, licença CC-BY 4.0), com a porta virada para a fogueira
+  new THREE.GLTFLoader().load("tenda.glb", gl=>{
+    const model=gl.scene;
+    model.traverse(o=>{ if(o.isMesh){ o.material.side=THREE.DoubleSide; o.material.envMapIntensity=.4; } });
+    model.rotation.y=-Math.PI/2; model.scale.setScalar(1.15); model.updateMatrixWorld(true);
+    model.position.y=-new THREE.Box3().setFromObject(model).min.y-.03;
+    tent.add(model);
+  }, undefined, e=>{ console.error("tenda",e); event({text:"Não consegui carregar a barraca (tenda.glb)."}); });
   for(let i=0;i<9;i++){ const a=i/9*7; put(rock,stone,CAMP.x+Math.cos(a)*.42,.07,CAMP.z+Math.sin(a)*.42,a).scale.set(.13,.1,.12); }
   for(let i=0;i<3;i++) put(new THREE.CylinderGeometry(.06,.07,.7,7),trunk,CAMP.x,.09,CAMP.z).rotation.set(0,i*1.05,Math.PI/2,"YXZ");
   // placas de madeira na trilha
