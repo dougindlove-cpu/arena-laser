@@ -2772,26 +2772,47 @@ function arenaLoad(){
       m.traverse(o=>{ if(o.isBone){ o.getWorldPosition(v); lo=Math.min(lo,v.y); hi=Math.max(hi,v.y); } if(o.isMesh){ o.frustumCulled=false; if(o.material.map) o.material.map.anisotropy=4; } });
       return {m, clip:own, scale:ZOMBIE_H/(hi-lo+.04), foot:lo-.03};
     };
-    const models=[0,1,2,3].map(k=>prep(k,gl.scene)), ready=()=>{ ar.models=models; ar.loading=false; };
+    const models=[0,1,2,3].map(k=>prep(k,gl.scene)), ready=()=>loadBoss(()=>{ ar.models=models; ar.loading=false; });
     // monstro (5º zumbi): usa o mesmo esqueleto e a mesma caminhada; sem o arquivo, o jogo segue com os 4
     new THREE.GLTFLoader().load("monstro.glb", mg=>{ models.push(prep(4,mg.scene)); ready(); }, undefined, ready);
   }, undefined, ()=>{ ar.loading=false; zfail=true; event({text:"Falta o arquivo zumbi.glb junto do index.html."}); });
 }
+// chefão: modelo próprio, com animações de correr, atacar e parado; sem o arquivo, volta o chefão antigo
+function loadBoss(done){
+  new THREE.GLTFLoader().load("chefao.glb", g=>{
+    const m=g.scene; m.updateMatrixWorld(true);
+    let lo=1e9, hi=-1e9; const v=new THREE.Vector3();
+    m.traverse(o=>{ if(o.isBone){ o.getWorldPosition(v); lo=Math.min(lo,v.y); hi=Math.max(hi,v.y); } if(o.isMesh){ o.frustumCulled=false; if(o.material.map) o.material.map.anisotropy=4; } });
+    const clips={}; g.animations.forEach(c=>clips[c.name]=c);
+    ar.boss={m, clips, clip:clips.andar, scale:ZOMBIE_H/(hi-lo+.04), foot:lo-.03};
+    done();
+  }, undefined, done);
+}
+function bossAnim(z,b,now){   // troca de animação com uma passagem suave
+  const want = now-(lunge[b.id]||-1e9)<1100 ? "ataque" : now-z.born<1100 ? "parado" : "andar";
+  if(z.cur===want) return;
+  z.act[want].reset().fadeIn(.18).play(); z.act[z.cur].fadeOut(.18); z.cur=want;
+}
 function makeZombie(b){
-  const src=ar.models[b.type%ar.models.length], size=b.boss?1.5:1;
+  const src=b.boss&&ar.boss || ar.models[b.type%ar.models.length], size=b.boss?1.5:1;
   const wrap=new THREE.Group(), body=new THREE.Group(), model=THREE.SkeletonUtils.clone(src.m);
   wrap.rotation.order="YXZ"; body.scale.setScalar(src.scale); body.position.y=-src.foot*src.scale; body.add(model); wrap.add(body); ar.scene.add(wrap);
   const mats=[];
   let hips=null, head=null, top=null;
   model.traverse(o=>{
     if(!hips && /^Hips/.test(o.name)) hips=o; if(!head && /^Head_\d/.test(o.name)) head=o; if(!top && /^HeadTop/.test(o.name)) top=o;
-    if(o.isMesh){ o.frustumCulled=false; if(b.boss){ o.material=o.material.clone(); o.material.color.multiply(new THREE.Color(.45,.3,.3)); o.material.emissive.set(0x0d0001); mats.push(o.material); } }
+    if(o.isMesh){ o.frustumCulled=false; if(b.boss){ o.material=o.material.clone(); o.material.color.multiply(src.clips ? new THREE.Color(.85,.72,.72) : new THREE.Color(.45,.3,.3)); o.material.emissive.set(0x0d0001); mats.push(o.material); } }
   });
   const mixer=new THREE.AnimationMixer(model); mixer.clipAction(src.clip).play(); mixer.setTime((parseInt(b.id.slice(1),10)*.73)%src.clip.duration);
+  let act=null;
+  if(src.clips){   // velocidades: passo pesado, e o golpe inteiro cabe em um ataque
+    act={}; for(const n in src.clips) act[n]=mixer.clipAction(src.clips[n]);
+    act.andar.timeScale=.8; act.ataque.timeScale=3.1;
+  }
   const shadow=new THREE.Mesh(new THREE.PlaneGeometry(1,1), new THREE.MeshBasicMaterial({map:ar.shade, transparent:true, depthWrite:false}));
   shadow.rotation.x=-Math.PI/2; shadow.scale.setScalar(1.1*size); ar.scene.add(shadow);
   const eyes=[0,1].map(()=>{ const s=new THREE.Sprite(new THREE.SpriteMaterial({map:ar.dot, color:b.boss?0xff2000:0xff5a30, blending:THREE.AdditiveBlending, depthWrite:false, fog:false, opacity:b.boss?1:.75})); s.scale.setScalar(b.boss?.11:.035); ar.scene.add(s); return s; });
-  return {wrap, body, model, mixer, hips, head, top, shadow, eyes, mats, size, x:b.x, z:b.z, born:performance.now(), die:null, b:{...b}};
+  return {act, cur:"andar", wrap, body, model, mixer, hips, head, top, shadow, eyes, mats, size, x:b.x, z:b.z, born:performance.now(), die:null, b:{...b}};
 }
 function dropZombie(z){
   ar.scene.remove(z.wrap, z.shadow, ...z.eyes);
@@ -3045,6 +3066,7 @@ function arenaDraw(V,now){
     z.wrap.rotation.set(lean, face, act.rot);
     z.wrap.scale.set(z.size*act.sx, z.size*act.sy, z.size);
     if(rise<1 && Math.random()<dt*25) spray(new THREE.Vector3(z.x+(Math.random()-.5)*.6,.05,z.z+(Math.random()-.5)*.6), 0x4a3826, 2, .7, .08, 1);
+    if(z.act) bossAnim(z,b,now);
     z.mixer.update(dt*(b.boss?.75:b.run?1.9:1));
   }
   for(const [id,z] of Object.entries(ar.z)){
