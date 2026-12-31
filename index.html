@@ -2177,6 +2177,43 @@ function rockify(mat,mode,extra={}){
   mat.customProgramCacheKey=()=>"rock-"+mode;
   return mat;
 }
+// fundo da cidade: segunda fileira de prédios, silhueta no horizonte e fumaça de incêndios
+function makeBackdrop(scene,predios){
+  const R=seeded(2468), rn=(a,b)=>a+R()*(b-a);
+  // segunda fileira: sem névoa (senão some), escurecida e com as janelas acesas
+  const far=new Map(), dim=m=>far.get(m) || far.set(m,new THREE.MeshLambertMaterial({map:m.map, color:0x3a4250, emissive:0xffffff, emissiveMap:m.emissiveMap,
+    emissiveIntensity:m.emissiveMap?.35:0, fog:false, side:THREE.DoubleSide})).get(m);
+  const spots=Array.from({length:18},(_,i)=>({a:(i+.5)/18*Math.PI*2+rn(-.07,.07), r:rn(25,29), s:rn(.17,.23), n:R()*11|0}));
+  predios.then(gl=>{ for(const p of spots){
+    const o=gl.scene.children[p.n%gl.scene.children.length].clone(); o.traverse(c=>{ if(c.isMesh) c.material=dim(c.material); });
+    o.scale.setScalar(p.s); o.position.set(Math.cos(p.a)*p.r,0,Math.sin(p.a)*p.r); o.rotation.y=-p.a-Math.PI/2; scene.add(o);
+  } }).catch(()=>{});
+  // silhueta ao longe: um anel com uma pintura só
+  const skyline=canvasTex(2048,256,(g,w,h)=>{
+    g.clearRect(0,0,w,h);
+    for(let x=0;x<w;){ const bw=rn(30,90), bh=rn(70,230); g.fillStyle="#0c101a"; g.fillRect(x,h-bh,bw+1,bh);
+      if(R()<.3) g.fillRect(x+bw*.45,h-bh-rn(10,25),3,28);
+      for(let y=h-bh+8;y<h-40;y+=11) for(let i=x+5;i<x+bw-6;i+=9) if(R()<.035){ g.fillStyle=R()<.7?"#8a5a22":"#4f6478"; g.fillRect(i,y,4,5); }
+      x+=bw; }
+  });
+  const ring=new THREE.Mesh(new THREE.CylinderGeometry(44,44,22,64,1,true), new THREE.MeshBasicMaterial({map:skyline, side:THREE.BackSide, alphaTest:.5, fog:false}));
+  ring.position.y=10; scene.add(ring);
+  // colunas de fumaça com o clarão do fogo embaixo
+  const soft=(r,g2,b)=>canvasTex(64,64,g=>{ const gr=g.createRadialGradient(32,32,0,32,32,32); gr.addColorStop(0,`rgba(${r},${g2},${b},.9)`); gr.addColorStop(1,`rgba(${r},${g2},${b},0)`); g.fillStyle=gr; g.fillRect(0,0,64,64); });
+  const smoke=soft(70,68,72), blaze=soft(255,110,30);
+  for(let c=0;c<5;c++){
+    const a=c/5*Math.PI*2+rn(-.4,.4), x=Math.cos(a)*23, z=Math.sin(a)*23;
+    const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:blaze, fog:false, blending:THREE.AdditiveBlending, depthWrite:false, opacity:.55}));
+    glow.position.set(x,4,z); glow.scale.set(11,8,1); scene.add(glow);
+    for(let i=0;i<8;i++){
+      const puff=new THREE.Sprite(new THREE.SpriteMaterial({map:smoke, fog:false, depthWrite:false}));
+      puff.frustumCulled=false;
+      puff.onBeforeRender=()=>{ const t=(performance.now()/22000+i/8+c*.13)%1, size=2.5+t*7;
+        puff.position.set(x+t*t*5+Math.sin(t*9+c)*.6, 3+t*17, z); puff.scale.set(size,size,1); puff.material.opacity=.6*Math.sin(Math.PI*t); };
+      scene.add(puff);
+    }
+  }
+}
 function buildCity(scene){
   const R=seeded(987654), rn=(a,b)=>a+R()*(b-a);
   const mat=(color,o={})=>new THREE.MeshStandardMaterial({color, roughness:.95, metalness:0, ...o});
@@ -2215,6 +2252,7 @@ function buildCity(scene){
   // prédios: arquivo predios.glb, ao lado do index.html
   const predios=new Promise((ok,fail)=>new THREE.GLTFLoader().load("predios.glb",ok,undefined,fail));
   predios.catch(()=>event({text:"Falta o arquivo predios.glb junto do index.html."}));
+  makeBackdrop(scene,predios);
   for(let i=0;i<22;i++){
     const a=i/22*Math.PI*2+rn(-.07,.07), r=rn(17,20), w=rn(3.6,5.6), h=rn(4,11), m=wallMat[i%3];
     const b=new THREE.Group(); b.position.set(Math.cos(a)*r,0,Math.sin(a)*r); b.rotation.y=-a-Math.PI/2; scene.add(b);
