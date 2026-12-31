@@ -1927,16 +1927,31 @@ const TANK=(()=>{ for(let i=0;i<60;i++){ const a=.4+i*.37, x=Math.cos(a)*11.5, z
     if(free) return {x, z, ry:0, w:1.7, l:1.9, h:10};
   }
   return {x:11.5, z:0, ry:0, w:1.7, l:1.9, h:10}; })();
+// casinha de tijolos: escolhe o lugar mais livre da praça, com a porta virada para o centro
+const HOUSE_S={x:1.5,y:1.15,z:1.4}, HOUSE_BOX={x0:-2.275,x1:2.275,z0:-1.475,z1:1.475,d0:-1.55,d1:-0.59};
+const HOUSE=(()=>{ let best=null, top=-1e9;
+  for(let r=7;r<=10;r+=.5) for(let a=0;a<6.28;a+=.1){ const x=Math.cos(a)*r, z=Math.sin(a)*r;
+    const room=Math.min(...WALLS.map(c=>{ const u=c.along==="x"; return Math.hypot(Math.max(0,Math.abs(x-c.x)-(u?c.len/2:.2)), Math.max(0,Math.abs(z-c.z)-(u?.2:c.len/2))); }),
+      ...CARS.map(c=>Math.hypot(x-c.x,z-c.z)-1.6), ...BARRELS.map(c=>Math.hypot(x-c.x,z-c.z)), Math.hypot(x-TANK.x,z-TANK.z)-1.8);
+    if(room>top){ top=room; best={x,z,ry:Math.atan2(-x,-z)}; }
+  }
+  return best; })();
+const HOUSE_OBST=(()=>{   // uma caixa por parede, deixando o vão da porta livre
+  const B=HOUSE_BOX, S=HOUSE_S, cx=(B.x0+B.x1)/2, cz=(B.z0+B.z1)/2, W=(B.x1-B.x0)/2*S.x, L=(B.z1-B.z0)/2*S.z, s=Math.sin(HOUSE.ry), k=Math.cos(HOUSE.ry);
+  const wall=(lx,lz,w,l)=>({x:HOUSE.x+lx*k+lz*s, z:HOUSE.z-lx*s+lz*k, ry:HOUSE.ry, w, l, h:3});
+  const a=(B.d0-cx)*S.x, b=(B.d1-cx)*S.x;
+  return [wall(0,-L,W,.1), wall(-W,0,.1,L), wall(W,0,.1,L), wall((-W+a)/2,L,(a+W)/2,.1), wall((b+W)/2,L,(W-b)/2,.1)];
+})();
 // grupos de barris espalhados, longe de muros, carros e tambores com fogo
 const DRUMS=(()=>{ const list=[];
   for(let i=1;i<200 && list.length<4;i++){
     const a=i*2.4, r=4+(i*1.7)%6, x=Math.cos(a)*r, z=Math.sin(a)*r;
     const free=WALLS.every(c=>{ const u=c.along==="x"; return Math.hypot(Math.max(0,Math.abs(x-c.x)-(u?c.len/2:.2)), Math.max(0,Math.abs(z-c.z)-(u?.2:c.len/2)))>1.6; })
-      && CARS.every(c=>Math.hypot(x-c.x,z-c.z)>3.4) && [...BARRELS,TANK,...list].every(c=>Math.hypot(x-c.x,z-c.z)>4);
+      && CARS.every(c=>Math.hypot(x-c.x,z-c.z)>3.4) && [...BARRELS,TANK,...list].every(c=>Math.hypot(x-c.x,z-c.z)>4) && Math.hypot(x-HOUSE.x,z-HOUSE.z)>5.5;
     if(free) list.push({x, z, ry:a, w:.7, l:.75, h:.95});
   }
   return list; })();
-const CITY_OBST=[...WALLS, ...BARRELS, ...DRUMS, TANK, ...CARS.map(c=>({...c, w:1.0, l:2.15, h:1.0, cabin:1.45}))];
+const CITY_OBST=[...WALLS, ...BARRELS, ...DRUMS, TANK, ...HOUSE_OBST, ...CARS.map(c=>({...c, w:1.0, l:2.15, h:1.0, cabin:1.45}))];
 OBST=CITY_OBST;
 const toLocal=(c,x,z)=>{ const dx=x-c.x, dz=z-c.z, s=Math.sin(c.ry), k=Math.cos(c.ry); return [dx*k-dz*s, dx*s+dz*k]; };
 // ninguém atravessa muro nem carro
@@ -2213,6 +2228,12 @@ function buildCity(scene){
   loadCars(scene,CARS);
   buildWalls(scene);
   // árvores mortas e postes tortos
+  // casinha: arquivo casinha.glb
+  const house=new THREE.Group(); house.position.set(HOUSE.x,0,HOUSE.z); house.rotation.y=HOUSE.ry; scene.add(house);
+  new THREE.GLTFLoader().load("casinha.glb", gl=>{
+    const B=HOUSE_BOX, S=HOUSE_S; gl.scene.scale.set(S.x,S.y,S.z); gl.scene.position.set(-(B.x0+B.x1)/2*S.x, 0, -(B.z0+B.z1)/2*S.z); house.add(gl.scene);
+  }, undefined, ()=>event({text:"Falta o arquivo casinha.glb junto do index.html."}));
+  const inside=new THREE.PointLight(0xffa860,.55,5,1.5); inside.position.set(0,2.2,0); house.add(inside);
   // caixa d'água: arquivo water_tower.glb
   new THREE.GLTFLoader().load("water_tower.glb", gl=>{ gl.scene.position.set(TANK.x,0,TANK.z); scene.add(gl.scene); },
     undefined, ()=>event({text:"Falta o arquivo water_tower.glb junto do index.html."}));
