@@ -1881,7 +1881,18 @@ function canvasTex(w,h,paint,rx=1,ry=1){
 }
 // o primeiro fica no meio da rua (dá para se esconder atrás); os outros ao fundo
 const CARS=[{x:3.2,z:-5.2,ry:.85,paint:0x5c0a1f},{x:-11.6,z:4.4,ry:2.5,paint:0x34383c},{x:2.5,z:14.2,ry:-1.35,paint:0x3a3f2c}];
+// Fusca abandonado (fusca.glb) no lugar dos carros antigos; sem o arquivo, volta o carro antigo
 function loadCars(scene,cars){
+  new THREE.GLTFLoader().load("fusca.glb", gl=>{
+    gl.scene.traverse(o=>{ if(o.isMesh && o.material.map) o.material.map.anisotropy=4; });
+    cars.forEach(c=>{
+      const g=new THREE.Group(); g.add(gl.scene.clone(true)); g.scale.setScalar(.95);
+      g.position.set(c.x,-.04,c.z); g.rotation.set(0,c.ry,.025); scene.add(g);
+    });
+    const glow=new THREE.PointLight(0xaebcff,.55,7,1.2); glow.position.set(cars[0].x-1,2.8,cars[0].z+1.6); scene.add(glow);
+  }, undefined, ()=>loadOldCars(scene,cars));
+}
+function loadOldCars(scene,cars){
   new THREE.GLTFLoader().parse(bytes(CAR_GLB), "", gl=>{
     gl.scene.updateMatrixWorld(true);
     cars.forEach((c,n)=>{
