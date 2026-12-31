@@ -2197,11 +2197,17 @@ function buildCity(scene){
   }));
   const wallMat=walls.map((t,n)=>mat(0xffffff,{map:t, emissive:0xffffff, emissiveMap:windows[n], emissiveIntensity:.7}));
   const roof=mat(0x262422);
+  // prédios: arquivo predios.glb, ao lado do index.html
+  const predios=new Promise((ok,fail)=>new THREE.GLTFLoader().load("predios.glb",ok,undefined,fail));
+  predios.catch(()=>event({text:"Falta o arquivo predios.glb junto do index.html."}));
   for(let i=0;i<22;i++){
     const a=i/22*Math.PI*2+rn(-.07,.07), r=rn(17,20), w=rn(3.6,5.6), h=rn(4,11), m=wallMat[i%3];
     const b=new THREE.Group(); b.position.set(Math.cos(a)*r,0,Math.sin(a)*r); b.rotation.y=-a-Math.PI/2; scene.add(b);
-    put(box(w,h,3),[m,m,roof,roof,m,m], 0,h/2,0,0,0,b);
-    for(let k=0;k<5;k++){ const bw=rn(.4,1.6), bh=rn(.3,2); put(box(bw,bh,rn(.5,2)),m, rn(-w/2+bw/2,w/2-bw/2), h+bh/2-.15, rn(-.4,.4), 0, rn(-.15,.15), b); }
+    predios.then(gl=>{   // um dos 11 modelos, com a frente virada para a praça
+      const o=gl.scene.children[(i*4)%gl.scene.children.length].clone(); o.scale.setScalar(.14);
+      const bb=new THREE.Box3().setFromObject(o.clone()); o.position.set(0,0,1.5-bb.max.z); b.add(o);
+    }).catch(()=>{});
+    for(let k=0;k<30;k++) R();   // mantém o resto da cidade no mesmo lugar
     for(let k=0;k<6;k++){ const s=rn(.3,1); put(geo,stone, rn(-w/2,w/2), s*.35, rn(1.4,2.8), R()*7,R()*7,b).scale.set(s,s*.55,s*.8); }
   }
   loadCars(scene,CARS);
