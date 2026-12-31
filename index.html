@@ -1990,7 +1990,8 @@ function clearPath(p,q,pad){
 }
 // mapa em quadradinhos para o zumbi achar o caminho até o jogador
 const CELL=.4, GN=105, GMIN=-21;
-const mapGrow=()=>OBST===FOREST_OBST?5.2:0;   // a floresta é maior que a cidade
+const CITY_GROW=5;   // quanto a cidade cresceu (raio de 13 para 18 m)
+const mapGrow=()=>OBST===FOREST_OBST?5.2:CITY_GROW;
 let grid=null; const fields={};
 const cellOf=p=>Math.max(0,Math.min(GN-1,Math.floor((p.x-GMIN)/CELL))) + GN*Math.max(0,Math.min(GN-1,Math.floor((p.z-GMIN)/CELL)));
 const cellPos=i=>({x:GMIN+(i%GN+.5)*CELL, z:GMIN+(Math.floor(i/GN)+.5)*CELL});
@@ -2188,16 +2189,35 @@ function rockify(mat,mode,extra={}){
   mat.customProgramCacheKey=()=>"rock-"+mode;
   return mat;
 }
+// deixa o prédio com a altura pedida (metros), sem passar da largura máxima
+function fitBuilding(o,height,maxW){
+  o.scale.setScalar(1); const size=new THREE.Box3().setFromObject(o.clone()).getSize(new THREE.Vector3());
+  o.scale.setScalar(Math.min(height/size.y, maxW/Math.max(size.x,size.z)));
+}
+// torres abandonadas (predio.glb), no meio dos outros prédios: ângulo e altura de cada uma
+const TOWERS=[[.55,24],[2.15,20],[3.75,26],[5.3,21]];
+function addTowers(scene,ring){
+  new THREE.GLTFLoader().load("predio.glb", gl=>{
+    gl.scene.traverse(o=>{ if(o.isMesh && o.material.map) o.material.map.anisotropy=4; });
+    const near=(o,max)=>TOWERS.some(([a])=>Math.abs(Math.atan2(Math.sin(Math.atan2(o.position.z,o.position.x)-a), Math.cos(Math.atan2(o.position.z,o.position.x)-a)))<max);
+    ring.forEach(b=>{ if(near(b,.27)) b.visible=false; });   // abre espaço para as torres
+    TOWERS.forEach(([a,h],i)=>{
+      const t=gl.scene.clone(true); t.scale.setScalar(h/4.09);
+      const r=CITY_GROW+18+h*.3;   // a frente fica logo depois do limite do mapa
+      t.position.set(Math.cos(a)*r,0,Math.sin(a)*r); t.rotation.y=-a-Math.PI/2+(i%2)*Math.PI/2; scene.add(t);
+    });
+  }, undefined, ()=>event({text:"Falta o arquivo predio.glb junto do index.html."}));
+}
 // fundo da cidade: segunda fileira de prédios, silhueta no horizonte e fumaça de incêndios
 function makeBackdrop(scene,predios){
   const R=seeded(2468), rn=(a,b)=>a+R()*(b-a);
   // segunda fileira: sem névoa (senão some), escurecida e com as janelas acesas
   const far=new Map(), dim=m=>far.get(m) || far.set(m,new THREE.MeshLambertMaterial({map:m.map, color:0x3a4250, emissive:0xffffff, emissiveMap:m.emissiveMap,
     emissiveIntensity:m.emissiveMap?.35:0, fog:false, side:THREE.DoubleSide})).get(m);
-  const spots=Array.from({length:18},(_,i)=>({a:(i+.5)/18*Math.PI*2+rn(-.07,.07), r:rn(25,29), s:rn(.17,.23), n:R()*11|0}));
+  const spots=Array.from({length:18},(_,i)=>({a:(i+.5)/18*Math.PI*2+rn(-.07,.07), r:rn(25,29)+CITY_GROW+4, s:rn(.17,.23), n:R()*11|0}));
   predios.then(gl=>{ for(const p of spots){
     const o=gl.scene.children[p.n%gl.scene.children.length].clone(); o.traverse(c=>{ if(c.isMesh) c.material=dim(c.material); });
-    o.scale.setScalar(p.s); o.position.set(Math.cos(p.a)*p.r,0,Math.sin(p.a)*p.r); o.rotation.y=-p.a-Math.PI/2; scene.add(o);
+    fitBuilding(o, 14+(p.s-.17)*100, 10); o.position.set(Math.cos(p.a)*p.r,0,Math.sin(p.a)*p.r); o.rotation.y=-p.a-Math.PI/2; scene.add(o);
   } }).catch(()=>{});
   // silhueta ao longe: um anel com uma pintura só
   const skyline=canvasTex(2048,256,(g,w,h)=>{
@@ -2213,7 +2233,7 @@ function makeBackdrop(scene,predios){
   const soft=(r,g2,b)=>canvasTex(64,64,g=>{ const gr=g.createRadialGradient(32,32,0,32,32,32); gr.addColorStop(0,`rgba(${r},${g2},${b},.9)`); gr.addColorStop(1,`rgba(${r},${g2},${b},0)`); g.fillStyle=gr; g.fillRect(0,0,64,64); });
   const smoke=soft(70,68,72), blaze=soft(255,110,30);
   for(let c=0;c<5;c++){
-    const a=c/5*Math.PI*2+rn(-.4,.4), x=Math.cos(a)*23, z=Math.sin(a)*23;
+    const a=c/5*Math.PI*2+rn(-.4,.4), x=Math.cos(a)*(23+CITY_GROW), z=Math.sin(a)*(23+CITY_GROW);
     const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:blaze, fog:false, blending:THREE.AdditiveBlending, depthWrite:false, opacity:.55}));
     glow.position.set(x,4,z); glow.scale.set(11,8,1); scene.add(glow);
     for(let i=0;i<8;i++){
@@ -2264,16 +2284,18 @@ function buildCity(scene){
   const predios=new Promise((ok,fail)=>new THREE.GLTFLoader().load("predios.glb",ok,undefined,fail));
   predios.catch(()=>event({text:"Falta o arquivo predios.glb junto do index.html."}));
   makeBackdrop(scene,predios);
+  const ring=[];
   for(let i=0;i<22;i++){
-    const a=i/22*Math.PI*2+rn(-.07,.07), r=rn(17,20), w=rn(3.6,5.6), h=rn(4,11), m=wallMat[i%3];
-    const b=new THREE.Group(); b.position.set(Math.cos(a)*r,0,Math.sin(a)*r); b.rotation.y=-a-Math.PI/2; scene.add(b);
+    const a=i/22*Math.PI*2+rn(-.07,.07), r=rn(17,20)+CITY_GROW, w=rn(3.6,5.6), h=rn(4,11), m=wallMat[i%3];
+    const b=new THREE.Group(); b.position.set(Math.cos(a)*r,0,Math.sin(a)*r); b.rotation.y=-a-Math.PI/2; scene.add(b); ring.push(b);
     predios.then(gl=>{   // um dos 11 modelos, com a frente virada para a praça
-      const o=gl.scene.children[(i*4)%gl.scene.children.length].clone(); o.scale.setScalar(.14);
+      const o=gl.scene.children[(i*4)%gl.scene.children.length].clone(); fitBuilding(o, 9+(i*7)%6, 7.5);
       const bb=new THREE.Box3().setFromObject(o.clone()); o.position.set(0,0,1.5-bb.max.z); b.add(o);
     }).catch(()=>{});
     for(let k=0;k<30;k++) R();   // mantém o resto da cidade no mesmo lugar
     for(let k=0;k<6;k++){ const s=rn(.3,1); put(geo,stone, rn(-w/2,w/2), s*.35, rn(1.4,2.8), R()*7,R()*7,b).scale.set(s,s*.55,s*.8); }
   }
+  addTowers(scene,ring);
   loadCars(scene,CARS);
   buildWalls(scene);
   // árvores mortas e postes tortos
@@ -2733,7 +2755,7 @@ function useMap(name){
   for(const [k,m] of Object.entries(ar.maps)) m.g.visible=k===name;
   ar.map=name; ar.fires=ar.maps[name].fires;
   const sky=name==="forest"?0x060c0c:0x05070d;
-  ar.scene.background.set(sky); ar.scene.fog.color.set(sky); ar.scene.fog.density=name==="forest"?.062:.068;
+  ar.scene.background.set(sky); ar.scene.fog.color.set(sky); ar.scene.fog.density=name==="forest"?.062:.046;
 }
 // liga as sombras nos objetos (repete de vez em quando porque árvores e carros carregam depois)
 let shadowNext=0;
