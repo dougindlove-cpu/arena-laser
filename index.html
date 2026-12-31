@@ -427,7 +427,7 @@ function tick(){
       const total = 2 + S.wave + ps.length;
       const hp=30+S.wave*10;
       for(let i=0;i<Math.min(S.zombie?12:99,total);i++) S.bots.push(S.zombie
-        ? (run=>({id:"b"+(botSeq++), yaw:Math.random()*360, dist:6+Math.random()*4+i*.9, hp:Math.round(hp*(run?.7:1)), max:Math.round(hp*(run?.7:1)), cd:.5, type:botSeq%4, run}))(Math.random()<.22)
+        ? (run=>({id:"b"+(botSeq++), yaw:Math.random()*360, dist:6+Math.random()*4+i*.9, hp:Math.round(hp*(run?.7:1)), max:Math.round(hp*(run?.7:1)), cd:.5, type:botSeq%5, run}))(Math.random()<.22)
         : {id:"b"+(botSeq++), yaw:Math.random()*360, dist:8+Math.random()*6+i, hp, cd:2});
       if(S.arena) S.bots.forEach((b,i)=>arenaSpawn(b,i,ps));
       if(S.zombie && S.wave%3===0){ S.bots.push({id:"b"+(botSeq++), yaw:Math.random()*360, dist:13, hp:hp*6, max:hp*6, cd:.5, type:2, boss:true}); if(S.arena) arenaSpawn(S.bots[S.bots.length-1],0,ps); emit({text:"O CHEFÃO está chegando!"}); }
@@ -2762,17 +2762,19 @@ function arenaLoad(){
   ar.loading=true; zfail=false;
   new THREE.GLTFLoader().load("zumbi.glb", gl=>{
     const clip=gl.animations[0];
-    ar.models=[0,1,2,3].map(k=>{
-      const m=THREE.SkeletonUtils.clone(gl.scene), root=m.getObjectByName("GLTF_SceneRootNode");
-      root.children.slice().forEach((c,i)=>{ if(i!==k) root.remove(c); });
+    const prep=(k,src)=>{
+      const m=THREE.SkeletonUtils.clone(src), root=m.getObjectByName("GLTF_SceneRootNode");
+      if(src===gl.scene) root.children.slice().forEach((c,i)=>{ if(i!==k) root.remove(c); });
       const own=new THREE.AnimationClip("andar"+k, clip.duration, clip.tracks.filter(t=>m.getObjectByName(t.name.split(".")[0])));
       // mede a altura para ficar do tamanho de uma pessoa, com os pés no chão
       const mixer=new THREE.AnimationMixer(m); mixer.clipAction(own).play(); mixer.setTime(0); m.updateMatrixWorld(true);
       let lo=1e9, hi=-1e9; const v=new THREE.Vector3();
       m.traverse(o=>{ if(o.isBone){ o.getWorldPosition(v); lo=Math.min(lo,v.y); hi=Math.max(hi,v.y); } if(o.isMesh){ o.frustumCulled=false; if(o.material.map) o.material.map.anisotropy=4; } });
       return {m, clip:own, scale:ZOMBIE_H/(hi-lo+.04), foot:lo-.03};
-    });
-    ar.loading=false;
+    };
+    const models=[0,1,2,3].map(k=>prep(k,gl.scene)), ready=()=>{ ar.models=models; ar.loading=false; };
+    // monstro (5º zumbi): usa o mesmo esqueleto e a mesma caminhada; sem o arquivo, o jogo segue com os 4
+    new THREE.GLTFLoader().load("monstro.glb", mg=>{ models.push(prep(4,mg.scene)); ready(); }, undefined, ready);
   }, undefined, ()=>{ ar.loading=false; zfail=true; event({text:"Falta o arquivo zumbi.glb junto do index.html."}); });
 }
 function makeZombie(b){
@@ -3142,7 +3144,7 @@ function raceSpawn(dt,ps){
   if(min>S.bosses && S.time>0){ S.bosses=min; add({id:"b"+(botSeq++), yaw:0, dist:11, hp:hp*5, max:hp*5, cd:.5, type:2, boss:true}); emit({text:"O CHEFÃO está chegando! Vale 5 abates."}); }
   if(S.bots.length<Math.min(12,4+ps.length*2) && (S.spawnCd-=dt)<=0){
     S.spawnCd=.7; const run=Math.random()<.22, h=Math.round(hp*(run?.7:1));
-    add({id:"b"+(botSeq++), yaw:0, dist:9, hp:h, max:h, cd:.5, type:botSeq%4, run});
+    add({id:"b"+(botSeq++), yaw:0, dist:9, hp:h, max:h, cd:.5, type:botSeq%5, run});
   }
 }
 function arenaHost(dt,alive){
