@@ -205,6 +205,7 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
   <button class="main" id="start">Começar partida</button>
   <p class="small" id="hint"></p>
   <p class="small">Cabana: “Scandinavian Log Cabin”, de rivetech (sketchfab.com/rivetech), licença CC BY 4.0, com texturas reduzidas.</p>
+  <p class="small">Poste: “Street Light Lamp”, de amurin; barris: “Oil Dram”, de vishalrajyadav1007 (sketchfab.com), licença CC BY 4.0.</p>
   <p class="small">MP5: “Animated MP5” por JUST (sketchfab.com/teenjust500), CC BY 4.0, adaptada. “Animated Pistol” por JUST, CC BY 4.0, adaptada. “Buster Drone” por LaVADraGoN, CC BY 4.0, adaptado. “AKM FPS Animation” por BURNER (sketchfab.com/Alexander_Ovelar), CC BY 4.0, comprimida. Zumbis: “Animated Zombie Characters Walking Dead Loop” por LasquetiSpice (sketchfab.com/LasquetiSpice), CC BY 4.0, comprimido. Árvore: “Teste Arvore_2” por figueirasfilmes (sketchfab.com/figueirasfilmes), CC BY 4.0. Carro: “2005 Fiat Albea” por ActsOfDoge (sketchfab.com/ActsOfDoge), licença Sketchfab Standard, repintado.</p>
 </div></div>
 
@@ -1919,7 +1920,16 @@ const WALLS=[
 ].map(([along,x,z,len,h])=>({x,z,ry:0,w:along==="x"?len/2:.18,l:along==="x"?.18:len/2,h,along,len}));
 const BARRELS=[[1.3,10.8],[3.3,11.2],[4.6,10.6]].map(([a,r])=>({x:Math.cos(a)*r, z:Math.sin(a)*r, ry:0, w:.34, l:.34, h:.9}));
 let OBST;
-const CITY_OBST=[...WALLS, ...BARRELS, ...CARS.map(c=>({...c, w:1.0, l:2.15, h:1.0, cabin:1.45}))];
+// grupos de barris espalhados, longe de muros, carros e tambores com fogo
+const DRUMS=(()=>{ const list=[];
+  for(let i=1;i<200 && list.length<4;i++){
+    const a=i*2.4, r=4+(i*1.7)%6, x=Math.cos(a)*r, z=Math.sin(a)*r;
+    const free=WALLS.every(c=>{ const u=c.along==="x"; return Math.hypot(Math.max(0,Math.abs(x-c.x)-(u?c.len/2:.2)), Math.max(0,Math.abs(z-c.z)-(u?.2:c.len/2)))>1.6; })
+      && CARS.every(c=>Math.hypot(x-c.x,z-c.z)>3.4) && [...BARRELS,...list].every(c=>Math.hypot(x-c.x,z-c.z)>4);
+    if(free) list.push({x, z, ry:a, w:.7, l:.75, h:.95});
+  }
+  return list; })();
+const CITY_OBST=[...WALLS, ...BARRELS, ...DRUMS, ...CARS.map(c=>({...c, w:1.0, l:2.15, h:1.0, cabin:1.45}))];
 OBST=CITY_OBST;
 const toLocal=(c,x,z)=>{ const dx=x-c.x, dz=z-c.z, s=Math.sin(c.ry), k=Math.cos(c.ry); return [dx*k-dz*s, dx*s+dz*k]; };
 // ninguém atravessa muro nem carro
@@ -2190,19 +2200,40 @@ function buildCity(scene){
   loadCars(scene,CARS);
   buildWalls(scene);
   // árvores mortas e postes tortos
-  const iron=mat(0x1d2024,{metalness:.5});
+  // postes: arquivo street_light_lamp.glb; a luz é um brilho e um círculo no chão, que pesam pouco
+  const post=new Promise((ok,fail)=>new THREE.GLTFLoader().load("street_light_lamp.glb",ok,undefined,fail));
+  const glow=canvasTex(64,64,g=>{ const gr=g.createRadialGradient(32,32,0,32,32,32); gr.addColorStop(0,"rgba(255,215,150,1)"); gr.addColorStop(.4,"rgba(255,170,80,.4)"); gr.addColorStop(1,"rgba(255,150,60,0)"); g.fillStyle=gr; g.fillRect(0,0,64,64); });
+  const lampPost=t=>{
+    post.then(gl=>{ const m=gl.scene.clone();
+      m.traverse(o=>{ if(o.isMesh && o.material.name==="Material.007"){ o.material.emissive.set(0xffb050); o.material.emissiveIntensity=2; } });
+      m.scale.setScalar(.87); m.position.set(-.53,-.26,6.38); t.add(m); })
+      .catch(()=>event({text:"Falta o arquivo street_light_lamp.glb junto do index.html."}));
+    const halo=new THREE.Sprite(new THREE.SpriteMaterial({map:glow, blending:THREE.AdditiveBlending, depthWrite:false, opacity:.8})); halo.position.y=3.77; halo.scale.set(1.5,1.5,1); t.add(halo);
+    const pool=new THREE.Mesh(new THREE.PlaneGeometry(6,6), new THREE.MeshBasicMaterial({map:glow, transparent:true, opacity:.22, blending:THREE.AdditiveBlending, depthWrite:false}));
+    pool.rotation.x=-Math.PI/2; pool.position.y=.03; t.add(pool);
+  };
   for(let i=0;i<9;i++){
     const a=rn(0,7), r=rn(11.8,15), t=new THREE.Group(); t.position.set(Math.cos(a)*r,0,Math.sin(a)*r); scene.add(t);
-    if(i<4){ put(new THREE.CylinderGeometry(.06,.09,4.4,8),iron,0,2.2,0,0,rn(-.14,.14),t); put(box(.9,.08,.08),iron,.35,4.35,0,0,rn(-.3,0),t); put(box(.3,.14,.2),iron,.8,4.25,0,0,0,t); continue; }
+    if(i<4){ const tilt=rn(-.14,.14)*.3; rn(-.3,0); t.rotation.z=tilt; lampPost(t); continue; }
     const tall=rn(3.6,5.2), turn=rn(0,7), which=i%4;
     loadPack().then(k=>plant(t,[{model:k.dead[which],x:0,z:0,h:tall,ry:turn}])).catch(e=>console.error("árvores",e));
   }
   // tambores pegando fogo
   const flame=canvasTex(64,64,g=>{ const gr=g.createRadialGradient(32,38,0,32,36,30); gr.addColorStop(0,"#fff2b0"); gr.addColorStop(.3,"#ff9a20"); gr.addColorStop(.7,"rgba(220,50,0,.6)"); gr.addColorStop(1,"rgba(200,0,0,0)"); g.fillStyle=gr; g.fillRect(0,0,64,64); });
   const rust=mat(0x4a2a18,{metalness:.4}), fires=[];
+  // barris: arquivo oil_dram.glb, ao lado do index.html
+  const drum=new Promise((ok,fail)=>new THREE.GLTFLoader().load("oil_dram.glb",ok,undefined,fail));
+  drum.then(gl=>DRUMS.forEach(d=>{ const m=gl.scene.clone(), g=new THREE.Group(); m.scale.setScalar(.68); m.position.set(.38,-.03,-.15); g.add(m); g.position.set(d.x,0,d.z); g.rotation.y=d.ry; scene.add(g); }))
+    .catch(()=>event({text:"Falta o arquivo oil_dram.glb junto do index.html."}));
   [[1.3,10.8],[3.3,11.2],[4.6,10.6]].forEach(([a,r])=>{
     const x=Math.cos(a)*r, z=Math.sin(a)*r;
-    put(new THREE.CylinderGeometry(.34,.34,.9,16),rust,x,.45,z);
+    const can=new THREE.Group(); can.position.set(x,0,z); scene.add(can);
+    drum.then(gl=>{   // um barril só, tirado do modelo
+      const one=gl.scene.clone(), away=[]; one.updateMatrixWorld(true);
+      one.traverse(o=>{ if(!o.isMesh) return; const c=new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()); if(Math.hypot(c.x+.2,c.z+.28)>.45) away.push(o); });
+      away.forEach(o=>o.parent.remove(o));
+      one.scale.set(.55,.68,.55); one.position.set(.11,-.04,.154); can.add(one);
+    }).catch(e=>{ console.error("barril",e); put(new THREE.CylinderGeometry(.34,.34,.9,16),rust,0,.45,0,0,0,can); });
     const light=new THREE.PointLight(0xff7a22,1.3,11,1.5); light.position.set(x,1.4,z); scene.add(light);
     const tongues=[0,1,2,3].map(i=>{ const s=new THREE.Sprite(new THREE.SpriteMaterial({map:flame, blending:THREE.AdditiveBlending, depthWrite:false})); s.position.set(x,1.1,z); scene.add(s); return s; });
     fires.push({light, tongues, x, z});
