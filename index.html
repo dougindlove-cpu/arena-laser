@@ -201,6 +201,7 @@ input,button,select{font-family:Rajdhani,system-ui,sans-serif}
   <select id="fog">
     <option value="">Mapa zumbi: sem névoa</option>
     <option value="1">Mapa zumbi: com névoa</option>
+    <option value="2">Mapa zumbi: névoa densa</option>
   </select>
   <select id="night">
     <option value="">Dia (câmera normal)</option>
@@ -2397,7 +2398,7 @@ function hdrSky(scene,forest){   // cúpula com brilho acima de 1, comprimido pe
         #include <tonemapping_fragment>
         #include <encodings_fragment>
         gl_FragColor.rgb=mix(horizon, gl_FragColor.rgb, smoothstep(0.0,0.13,d.y));
-        gl_FragColor.rgb=mix(gl_FragColor.rgb, horizon, fogMix*(1.0-0.7*smoothstep(0.0,0.6,d.y)));
+        gl_FragColor.rgb=mix(gl_FragColor.rgb, horizon, fogMix*(1.0-0.7*(1.0-step(0.99,fogMix))*smoothstep(0.0,0.6,d.y)));
         gl_FragColor.rgb+=(hash(gl_FragCoord.xy)-0.5)/255.0;   // evita faixas no degradê
       }`});
   const dome=new THREE.Mesh(new THREE.SphereGeometry(100,48,24), mat);
@@ -2765,13 +2766,13 @@ function useMap(name){
 $("fog").value=(()=>{ try{ return localStorage.getItem("dsFog")||""; }catch(e){ return ""; } })();
 $("fog").onchange=()=>{ try{ localStorage.setItem("dsFog",$("fog").value); }catch(e){} if(ar&&ar.map) applyFog(); };
 function applyFog(){
-  const on=$("fog").value==="1", forest=ar.map==="forest";
+  const on=$("fog").value!=="", dense=$("fog").value==="2", forest=ar.map==="forest";
   const color=on ? (forest?0x121c1d:0x161b26) : (forest?0x060c0c:0x05070d);
   ar.scene.background.set(color); ar.scene.fog.color.set(color);
-  ar.scene.fog.density=on ? .1 : forest?.062:.046;
+  ar.scene.fog.density=dense ? .19 : on ? .1 : forest?.062:.046;   // densa: mal se vê além de 8 m
   ar.maps[ar.map].g.traverse(o=>{
-    if(o.name==="domo"){ o.material.uniforms.horizon.value.set(color); o.material.uniforms.fogMix.value=on?.9:0; }
-    else if(o.name==="astro") o.material.opacity=on?.2:1;   // lua e estrelas quase somem
+    if(o.name==="domo"){ o.material.uniforms.horizon.value.set(color); o.material.uniforms.fogMix.value=dense?1:on?.9:0; }
+    else if(o.name==="astro") o.material.opacity=dense?0:on?.2:1;   // lua e estrelas quase somem
     else [].concat(o.material||[]).forEach(m=>{   // o fundo que ignorava a névoa passa a entrar nela
       if(m.userData.noFog===undefined) m.userData.noFog = m.fog===false && !m.isShaderMaterial;
       if(m.userData.baseFog===undefined) m.userData.baseFog=m.fog;
